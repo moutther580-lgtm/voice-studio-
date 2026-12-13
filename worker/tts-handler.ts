@@ -1019,12 +1019,18 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
     const q = (url.searchParams.get('q') || '').trim().slice(0, 140);
     const rawType = (url.searchParams.get('type') || 'image').toLowerCase();
     const mediaType = rawType === 'audio' ? 'audio' : 'image';
+    const rawOrientation = (url.searchParams.get('orientation') || 'landscape').toLowerCase();
+    const orientation =
+      rawOrientation === 'portrait' || rawOrientation === 'square' ? rawOrientation : 'landscape';
+    const includeVideo = url.searchParams.get('includeVideo') === '1';
     if (q.length < 2) {
       return json({ error: 'Enter at least 2 characters to search free stock media.' }, 400);
     }
     const result = await searchCopyrightFreeStock({
       query: q,
       mediaType,
+      orientation,
+      includeVideo,
       keys: {
         pixabayApiKey: eff.runtime.pixabayApiKey || strField(env.PIXABAY_API_KEY).trim(),
         pexelsApiKey: eff.runtime.pexelsApiKey || strField(env.PEXELS_API_KEY).trim(),

@@ -894,6 +894,14 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
       <p id="autoQuotaText" class="account-meta" role="status" aria-live="polite">Checking daily Video Automation quota…</p>
     </div>
 
+    <div class="card compact-bar auto-draft-bar" id="autoDraftBar" hidden>
+      <p id="autoDraftText" class="hint" role="status" aria-live="polite">Saved draft found in this browser.</p>
+      <div class="btn-group compact-actions">
+        <button id="autoRestoreDraftBtn" type="button" class="sec">Restore Previous Draft</button>
+        <button id="autoDiscardDraftBtn" type="button" class="sec">Discard Draft</button>
+      </div>
+    </div>
+
     <section class="card" id="autoPresetsCard" aria-labelledby="autoPresetsHeading">
       <div class="auto-presets-head">
         <div>
@@ -964,6 +972,15 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           <div>
             <label for="autoModelSelect">Voice model</label>
             <select id="autoModelSelect"></select>
+          </div>
+          <div>
+            <label for="autoSpeechSpeed">Narration pacing speed</label>
+            <select id="autoSpeechSpeed">
+              <option value="0.92">Calm &amp; Deliberate (0.92×)</option>
+              <option value="1" selected>Natural Pace (1.0×)</option>
+              <option value="1.08">Crisp YouTube Pace (1.08×)</option>
+              <option value="1.15">Fast Shorts / Explainer (1.15×)</option>
+            </select>
           </div>
         </div>
 
@@ -1051,8 +1068,16 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
         </div>
 
         <label class="inline-check">
+          <input id="autoIncludeStockVideo" type="checkbox" checked>
+          <span>Include moving copyright-free stock video clips (MP4 B-roll when Pexels/Pixabay key is set)</span>
+        </label>
+        <label class="inline-check">
           <input id="autoShowIntroCard" type="checkbox" checked>
           <span>Include 2-second opening title card over Scene 1</span>
+        </label>
+        <label class="inline-check">
+          <input id="autoShowOutroCard" type="checkbox" checked>
+          <span>Include 2-second closing Subscribe &amp; Credits outro card</span>
         </label>
         <label class="inline-check">
           <input id="autoShowLowerThirds" type="checkbox" checked>
@@ -1061,6 +1086,10 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
         <label class="inline-check">
           <input id="autoShowCaptions" type="checkbox" checked>
           <span>Burn in high-contrast RTL Urdu / LTR English synced captions</span>
+        </label>
+        <label class="inline-check">
+          <input id="autoChimeEnabled" type="checkbox" checked>
+          <span>Play subtle completion chime for screen-reader creators when finished</span>
         </label>
 
         <div class="btn-group auto-primary-actions">
@@ -1104,17 +1133,25 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
 
         <section id="autoOutputCard" class="auto-output-panel" aria-labelledby="autoOutputHeading" hidden>
           <hr class="divider">
-          <h3 id="autoOutputHeading">Finished Documentary Video &amp; YouTube Pack</h3>
+          <h3 id="autoOutputHeading">Finished Documentary Video, Thumbnail &amp; YouTube Pack</h3>
           <video id="autoPreviewVideo" controls class="auto-preview-media" aria-label="Rendered documentary video preview"></video>
           <label for="autoPreviewAudio">Mastered stereo mix (Voice + Auto-Ducked Music + SFX)</label>
           <audio id="autoPreviewAudio" controls aria-label="Mastered documentary audio mix preview"></audio>
 
+          <div class="auto-thumb-box" id="autoThumbBox" hidden>
+            <p class="hint"><strong>Auto-Generated YouTube Thumbnail (.PNG):</strong></p>
+            <img id="autoThumbPreview" class="auto-thumb-preview" alt="Auto-generated HD YouTube thumbnail preview">
+          </div>
+
           <div class="btn-group">
             <button id="autoDlVideoBtn" type="button">Download Video (.MP4 / .WebM)</button>
+            <button id="autoDlThumbBtn" type="button" class="sec">Download Thumbnail (.PNG)</button>
             <button id="autoDlAudioBtn" type="button" class="sec">Download Audio (.WAV)</button>
             <button id="autoDlSrtBtn" type="button" class="sec">Download .SRT</button>
             <button id="autoDlVttBtn" type="button" class="sec">Download .VTT</button>
           </div>
+
+          <ul id="autoQualityChecklist" class="auto-quality-list" aria-label="YouTube readiness summary"></ul>
 
           <hr class="divider">
 

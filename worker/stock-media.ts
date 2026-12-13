@@ -1,3 +1,5 @@
+export type StockOrientation = 'landscape' | 'portrait' | 'square';
+
 export interface StockMediaItem {
   id: string;
   source: 'wikimedia' | 'nasa' | 'openverse' | 'pixabay' | 'pexels' | 'freesound';
@@ -339,7 +341,12 @@ async function searchOpenverseAudio(query: string, limit = 6): Promise<StockMedi
   }
 }
 
-async function searchPixabayImages(query: string, apiKey: string, limit = 6): Promise<StockMediaItem[]> {
+async function searchPixabayImages(
+  query: string,
+  apiKey: string,
+  orientation: StockOrientation,
+  limit = 6
+): Promise<StockMediaItem[]> {
   if (!apiKey) return [];
   try {
     const url = new URL('https://pixabay.com/api/');
@@ -347,6 +354,8 @@ async function searchPixabayImages(query: string, apiKey: string, limit = 6): Pr
     url.searchParams.set('q', query);
     url.searchParams.set('image_type', 'photo');
     url.searchParams.set('safesearch', 'true');
+    if (orientation === 'landscape') url.searchParams.set('orientation', 'horizontal');
+    else if (orientation === 'portrait') url.searchParams.set('orientation', 'vertical');
     url.searchParams.set('per_page', String(limit));
 
     const res = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
@@ -393,11 +402,77 @@ async function searchPixabayImages(query: string, apiKey: string, limit = 6): Pr
   }
 }
 
-async function searchPexelsImages(query: string, apiKey: string, limit = 6): Promise<StockMediaItem[]> {
+async function searchPixabayVideos(query: string, apiKey: string, limit = 3): Promise<StockMediaItem[]> {
+  if (!apiKey) return [];
+  try {
+    const url = new URL('https://pixabay.com/api/videos/');
+    url.searchParams.set('key', apiKey);
+    url.searchParams.set('q', query);
+    url.searchParams.set('safesearch', 'true');
+    url.searchParams.set('per_page', String(limit));
+
+    const res = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      hits?: Array<{
+        id?: number;
+        tags?: string;
+        user?: string;
+        pageURL?: string;
+        duration?: number;
+        videos?: {
+          medium?: { url?: string; width?: number; height?: number; size?: number; thumbnail?: string };
+          small?: { url?: string; width?: number; height?: number; size?: number; thumbnail?: string };
+        };
+      }>;
+    };
+
+    const out: StockMediaItem[] = [];
+    for (const h of data.hits || []) {
+      const chosen =
+        h.videos?.medium?.url && (h.videos.medium.size || 0) < MAX_PROXY_BYTES
+          ? h.videos.medium
+          : h.videos?.small;
+      const mediaUrl = chosen?.url || '';
+      if (!validateAllowedMediaUrl(mediaUrl)) continue;
+      const rawThumb = chosen?.thumbnail || '';
+      const validThumb = rawThumb && validateAllowedMediaUrl(rawThumb) ? rawThumb : '';
+      const title = `${h.tags || 'Pixabay stock video'} (Video Clip)`.slice(0, 90);
+      out.push({
+        id: `pxv_${h.id || out.length}`,
+        source: 'pixabay',
+        type: 'video',
+        title,
+        altText: title,
+        thumbUrl: validThumb,
+        mediaUrl,
+        proxyThumbUrl: validThumb ? makeProxyUrl(validThumb) : '',
+        proxyMediaUrl: makeProxyUrl(mediaUrl),
+        license: 'Pixabay Video License (Free Commercial)',
+        author: (h.user || 'Pixabay creator').slice(0, 80),
+        sourceUrl: h.pageURL || 'https://pixabay.com',
+        width: chosen?.width,
+        height: chosen?.height,
+        durationSec: typeof h.duration === 'number' ? Math.round(h.duration) : undefined,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function searchPexelsImages(
+  query: string,
+  apiKey: string,
+  orientation: StockOrientation,
+  limit = 6
+): Promise<StockMediaItem[]> {
   if (!apiKey) return [];
   try {
     const url = new URL('https://api.pexels.com/v1/search');
     url.searchParams.set('query', query);
+    url.searchParams.set('orientation', orientation);
     url.searchParams.set('per_page', String(limit));
 
     const res = await fetch(url.toString(), {
@@ -437,6 +512,74 @@ async function searchPexelsImages(query: string, apiKey: string, limit = 6): Pro
         sourceUrl: p.url || 'https://www.pexels.com',
         width: p.width,
         height: p.height,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function searchPexelsVideos(
+  query: string,
+  apiKey: string,
+  orientation: StockOrientation,
+  limit = 3
+): Promise<StockMediaItem[]> {
+  if (!apiKey) return [];
+  try {
+    const url = new URL('https://api.pexels.com/videos/search');
+    url.searchParams.set('query', query);
+    url.searchParams.set('orientation', orientation);
+    url.searchParams.set('per_page', String(limit));
+
+    const res = await fetch(url.toString(), {
+      headers: { Authorization: apiKey, Accept: 'application/json' },
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      videos?: Array<{
+        id?: number;
+        url?: string;
+        image?: string;
+        duration?: number;
+        width?: number;
+        height?: number;
+        user?: { name?: string };
+        video_files?: Array<{ link?: string; width?: number; height?: number; file_type?: string }>;
+      }>;
+    };
+
+    const out: StockMediaItem[] = [];
+    for (const v of data.videos || []) {
+      const mp4Files = (v.video_files || []).filter(
+        (f) => f.link && (f.file_type || '').includes('mp4') && validateAllowedMediaUrl(f.link)
+      );
+      if (!mp4Files.length) continue;
+      // Prefer ~720p/SD MP4 so it fits smoothly inside the 15 MB proxy cap
+      mp4Files.sort((a, b) => Math.abs((a.width || 720) - 960) - Math.abs((b.width || 720) - 960));
+      const picked = mp4Files[0];
+      const mediaUrl = picked.link || '';
+      const thumbUrl = v.image && validateAllowedMediaUrl(v.image) ? v.image : '';
+      if (!mediaUrl) continue;
+      const slugTitle = (v.url || '').split('/').filter(Boolean).pop()?.replace(/-\d+$/, '').replace(/-/g, ' ') || query;
+      const title = `${slugTitle} (HD Video Clip)`.slice(0, 90);
+      out.push({
+        id: `pexv_${v.id || out.length}`,
+        source: 'pexels',
+        type: 'video',
+        title,
+        altText: `${slugTitle} stock video clip`,
+        thumbUrl,
+        mediaUrl,
+        proxyThumbUrl: thumbUrl ? makeProxyUrl(thumbUrl) : '',
+        proxyMediaUrl: makeProxyUrl(mediaUrl),
+        license: 'Pexels Video License (Free Commercial)',
+        author: (v.user?.name || 'Pexels videographer').slice(0, 80),
+        sourceUrl: v.url || 'https://www.pexels.com',
+        width: picked.width || v.width,
+        height: picked.height || v.height,
+        durationSec: typeof v.duration === 'number' ? Math.round(v.duration) : undefined,
       });
     }
     return out;
@@ -495,38 +638,67 @@ async function searchFreesoundAudio(query: string, apiKey: string, limit = 6): P
   }
 }
 
+function orientationFitScore(item: StockMediaItem, orientation: StockOrientation): number {
+  const w = item.width || 0;
+  const h = item.height || 0;
+  if (!w || !h) return 0;
+  const ratio = w / h;
+  if (orientation === 'portrait') return ratio <= 0.95 ? 2 : ratio <= 1.15 ? 1 : -1;
+  if (orientation === 'square') return ratio >= 0.8 && ratio <= 1.25 ? 2 : 0;
+  return ratio >= 1.15 ? 2 : ratio >= 0.95 ? 1 : -1;
+}
+
 export async function searchCopyrightFreeStock(opts: {
   query: string;
   mediaType: 'image' | 'audio';
-  keys: StockKeyConfig;
+  orientation?: StockOrientation;
+  includeVideo?: boolean;
+  keys?: StockKeyConfig;
 }): Promise<{ items: StockMediaItem[]; providersUsed: string[] }> {
   const q = opts.query.trim().slice(0, 140);
+  const orientation: StockOrientation = opts.orientation || 'landscape';
+  const keys = opts.keys || {};
   if (!q) return { items: [], providersUsed: [] };
 
   if (opts.mediaType === 'audio') {
     const [openverse, freesound] = await Promise.all([
       searchOpenverseAudio(q, 6),
-      searchFreesoundAudio(q, opts.keys.freesoundApiKey || '', 6),
+      searchFreesoundAudio(q, keys.freesoundApiKey || '', 6),
     ]);
     const providersUsed = ['openverse-cc0'];
-    if (opts.keys.freesoundApiKey) providersUsed.push('freesound-cc0');
+    if (keys.freesoundApiKey) providersUsed.push('freesound-cc0');
     return { items: [...freesound, ...openverse].slice(0, 10), providersUsed };
   }
 
-  const [pixabay, pexels, wikimedia, nasa, openverse] = await Promise.all([
-    searchPixabayImages(q, opts.keys.pixabayApiKey || '', 5),
-    searchPexelsImages(q, opts.keys.pexelsApiKey || '', 5),
+  const wantVideo = Boolean(opts.includeVideo && (keys.pexelsApiKey || keys.pixabayApiKey));
+
+  const [pexelsVids, pixabayVids, pixabay, pexels, wikimedia, nasa, openverse] = await Promise.all([
+    wantVideo ? searchPexelsVideos(q, keys.pexelsApiKey || '', orientation, 2) : Promise.resolve([]),
+    wantVideo ? searchPixabayVideos(q, keys.pixabayApiKey || '', 2) : Promise.resolve([]),
+    searchPixabayImages(q, keys.pixabayApiKey || '', orientation, 5),
+    searchPexelsImages(q, keys.pexelsApiKey || '', orientation, 5),
     searchWikimediaImages(q, 5),
     searchNasaImages(q, 4),
     searchOpenverseImages(q, 6),
   ]);
 
   const providersUsed: string[] = [];
-  if (opts.keys.pixabayApiKey) providersUsed.push('pixabay');
-  if (opts.keys.pexelsApiKey) providersUsed.push('pexels');
+  if (keys.pixabayApiKey) providersUsed.push('pixabay');
+  if (keys.pexelsApiKey) providersUsed.push('pexels');
+  if (wantVideo && (pexelsVids.length || pixabayVids.length)) providersUsed.push('stock-video');
   providersUsed.push('wikimedia-commons', 'nasa-library', 'openverse-commercial');
 
-  const combined = [...pexels, ...pixabay, ...wikimedia, ...openverse, ...nasa];
+  // Put matching-orientation photos & optional moving stock video clips at top
+  const photos = [...pexels, ...pixabay, ...wikimedia, ...openverse, ...nasa].sort(
+    (a, b) => orientationFitScore(b, orientation) - orientationFitScore(a, orientation)
+  );
+  const videos = [...pexelsVids, ...pixabayVids].sort(
+    (a, b) => orientationFitScore(b, orientation) - orientationFitScore(a, orientation)
+  );
+
+  // Interleave 1 video clip near top when available, followed by crisp orientation-matched photos
+  const combined = videos.length ? [videos[0], ...photos.slice(0, 2), ...videos.slice(1), ...photos.slice(2)] : photos;
+
   const seen = new Set<string>();
   const deduped: StockMediaItem[] = [];
   for (const item of combined) {

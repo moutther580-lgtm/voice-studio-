@@ -50,6 +50,75 @@ function resampleMonoPcmToFloat32(pcmBytes: Uint8Array, srcRate: number, dstRate
   return out;
 }
 
+/**
+ * Pitch-preserving WSOLA speech time-scaler for clean YouTube pacing (e.g. 0.92x..1.15x).
+ */
+function timeStretchFloat32(input: Float32Array, sampleRate: number, speed: number): Float32Array {
+  if (!input.length || Math.abs(speed - 1.0) < 0.015) return input;
+  const clampedSpeed = Math.max(0.8, Math.min(1.3, speed));
+  const winSize = Math.round(sampleRate * 0.044); // 44ms window
+  const halfWin = winSize >> 1;
+  const synHop = halfWin;
+  const searchRadius = Math.round(sampleRate * 0.012);
+  const outLen = Math.max(winSize, Math.round(input.length / clampedSpeed));
+  const out = new Float32Array(outLen);
+  const weightSum = new Float32Array(outLen);
+
+  // Raised-cosine Hann window
+  const hann = new Float32Array(winSize);
+  for (let i = 0; i < winSize; i++) {
+    hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (winSize - 1)));
+  }
+
+  let outPos = 0;
+  let prevBestOffset = 0;
+
+  while (outPos + winSize <= outLen) {
+    const nominalIn = Math.round(outPos * clampedSpeed);
+    let bestIn = Math.max(0, Math.min(input.length - winSize, nominalIn));
+
+    if (outPos > 0) {
+      const targetStart = prevBestOffset + synHop;
+      const minCand = Math.max(0, nominalIn - searchRadius);
+      const maxCand = Math.min(input.length - winSize, nominalIn + searchRadius);
+      let bestCorr = -Infinity;
+
+      // Subsampled cross-correlation against natural continuation for phase-locked splice
+      const refStart = Math.max(0, Math.min(input.length - winSize, targetStart));
+      for (let cand = minCand; cand <= maxCand; cand += 4) {
+        let num = 0;
+        let denA = 0;
+        let denB = 0;
+        for (let k = 0; k < halfWin; k += 4) {
+          const a = input[refStart + k];
+          const b = input[cand + k];
+          num += a * b;
+          denA += a * a;
+          denB += b * b;
+        }
+        const corr = denA > 1e-6 && denB > 1e-6 ? num / Math.sqrt(denA * denB) : 0;
+        if (corr > bestCorr) {
+          bestCorr = corr;
+          bestIn = cand;
+        }
+      }
+    }
+
+    prevBestOffset = bestIn;
+    for (let i = 0; i < winSize; i++) {
+      const w = hann[i];
+      out[outPos + i] += input[bestIn + i] * w;
+      weightSum[outPos + i] += w;
+    }
+    outPos += synHop;
+  }
+
+  for (let i = 0; i < outLen; i++) {
+    if (weightSum[i] > 1e-5) out[i] /= weightSum[i];
+  }
+  return out;
+}
+
 function encodeAudioBufferToWavBlob(buffer: AudioBuffer): Blob {
   const numCh = buffer.numberOfChannels;
   const len = buffer.length;
@@ -378,19 +447,22 @@ export async function mixAutomationAudio(opts: {
   musicMood: MusicMood;
   musicVolume: number; // 0..1
   sfxVolume: number; // 0..1
+  speechSpeed?: number; // 0.85..1.25
   customMusicBuffer?: AudioBuffer | null;
   introPadSec?: number;
   outroPadSec?: number;
 }): Promise<MixedAutomationAudio> {
   const introPadSec = Math.max(0.2, opts.introPadSec ?? 0.55);
   const outroPadSec = Math.max(0.4, opts.outroPadSec ?? 1.0);
+  const speechSpeed = Math.max(0.85, Math.min(1.25, opts.speechSpeed ?? 1.0));
   const timeline: MixedTimelineScene[] = [];
   const resampledScenes: Float32Array[] = [];
 
   let cursorSec = introPadSec;
   for (let i = 0; i < opts.scenes.length; i++) {
     const sc = opts.scenes[i];
-    const samples = resampleMonoPcmToFloat32(sc.pcmBytes, sc.sampleRate || 24000, TARGET_SAMPLE_RATE);
+    const baseSamples = resampleMonoPcmToFloat32(sc.pcmBytes, sc.sampleRate || 24000, TARGET_SAMPLE_RATE);
+    const samples = timeStretchFloat32(baseSamples, TARGET_SAMPLE_RATE, speechSpeed);
     resampledScenes.push(samples);
     const speechDur = samples.length / TARGET_SAMPLE_RATE;
     const startSec = i === 0 ? 0 : cursorSec;
@@ -700,4 +772,33 @@ export function splitSinglePcmIntoScenes(
     slices.push(applyBoundaryMicroFade(rawSlice, sampleRate, sIdx > 0, sIdx < count - 1));
   }
   return slices;
+}
+
+/** Plays a soft non-intrusive audio chime for screen-reader / blind creators on completion or error. */
+export function playCompletionChime(kind: 'done' | 'error'): void {
+  try {
+    const Ctx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const notes = kind === 'done' ? [523.25, 659.25, 783.99] : [330, 246.94];
+    const now = ctx.currentTime;
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      const t0 = now + idx * 0.11;
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.09, t0 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.5);
+    });
+    window.setTimeout(() => void ctx.close().catch(() => {}), 1400);
+  } catch {
+    // Ignore audio context block before gesture
+  }
 }

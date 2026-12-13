@@ -16,6 +16,7 @@ export interface AutoRenderScene {
   transition: SceneTransition;
   motion: SceneMotion;
   imageSourceUrl?: string; // Proxied canvas-safe primary image URL
+  videoSourceUrl?: string; // Optional proxied stock MP4 video clip URL
   secondaryImageSourceUrl?: string; // Optional mid-scene B-roll cutaway URL
   visualAltHint?: string;
 }
@@ -28,6 +29,7 @@ export interface AutoRenderOptions {
   showCaptions: boolean;
   showLowerThirds: boolean;
   showIntroTitle?: boolean;
+  showOutroCard?: boolean;
   signal?: AbortSignal;
   onProgress?: (pct: number, stageLabel: string) => void;
 }
@@ -127,6 +129,60 @@ async function loadImageBitmapSafe(url?: string): Promise<HTMLImageElement | nul
   }
 }
 
+async function loadVideoElementSafe(url?: string): Promise<HTMLVideoElement | null> {
+  if (!url) return null;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    const vid = document.createElement('video');
+    vid.muted = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+
+    const loaded = await new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => resolve(false), 6500);
+      vid.onloadeddata = () => {
+        window.clearTimeout(timer);
+        resolve(vid.videoWidth > 0 && vid.videoHeight > 0);
+      };
+      vid.onerror = () => {
+        window.clearTimeout(timer);
+        resolve(false);
+      };
+      vid.src = objUrl;
+    });
+    if (!loaded) {
+      URL.revokeObjectURL(objUrl);
+      return null;
+    }
+    return vid;
+  } catch {
+    return null;
+  }
+}
+
+async function seekVideoBounded(vid: HTMLVideoElement, targetSec: number): Promise<void> {
+  const dur = Number.isFinite(vid.duration) && vid.duration > 0.2 ? vid.duration : 6;
+  const wrapped = Math.max(0, targetSec % dur);
+  if (Math.abs(vid.currentTime - wrapped) < 0.035) return;
+  await new Promise<void>((resolve) => {
+    const timer = window.setTimeout(resolve, 90);
+    vid.onseeked = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    try {
+      vid.currentTime = wrapped;
+    } catch {
+      window.clearTimeout(timer);
+      resolve();
+    }
+  });
+}
+
 function drawFallbackBackdrop(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -158,33 +214,36 @@ function drawFallbackBackdrop(
   ctx.fillRect(0, 0, width, height);
 }
 
-function drawKenBurnsImage(
+function drawKenBurnsMedia(
   ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  media: HTMLImageElement | HTMLVideoElement,
   width: number,
   height: number,
   motion: SceneMotion,
   progress01: number,
   extraScale = 1
 ) {
-  const iw = img.naturalWidth || width;
-  const ih = img.naturalHeight || height;
+  const isVideo = media instanceof HTMLVideoElement;
+  const iw = (isVideo ? media.videoWidth : media.naturalWidth) || width;
+  const ih = (isVideo ? media.videoHeight : media.naturalHeight) || height;
   const coverScale = Math.max(width / iw, height / ih);
 
-  let zoom = 1.06;
+  let zoom = isVideo ? 1.02 : 1.06;
   let offsetX = 0;
   let offsetY = 0;
 
-  if (motion === 'zoom-in') {
-    zoom = 1.0 + 0.12 * progress01;
-  } else if (motion === 'zoom-out') {
-    zoom = 1.14 - 0.12 * progress01;
-  } else if (motion === 'pan-left') {
-    zoom = 1.12;
-    offsetX = (0.5 - progress01) * width * 0.08;
-  } else if (motion === 'pan-right') {
-    zoom = 1.12;
-    offsetX = (progress01 - 0.5) * width * 0.08;
+  if (!isVideo) {
+    if (motion === 'zoom-in') {
+      zoom = 1.0 + 0.12 * progress01;
+    } else if (motion === 'zoom-out') {
+      zoom = 1.14 - 0.12 * progress01;
+    } else if (motion === 'pan-left') {
+      zoom = 1.12;
+      offsetX = (0.5 - progress01) * width * 0.08;
+    } else if (motion === 'pan-right') {
+      zoom = 1.12;
+      offsetX = (progress01 - 0.5) * width * 0.08;
+    }
   }
 
   const finalScale = coverScale * zoom * extraScale;
@@ -192,21 +251,21 @@ function drawKenBurnsImage(
   const drawH = ih * finalScale;
   const dx = (width - drawW) / 2 + offsetX;
   const dy = (height - drawH) / 2 + offsetY;
-  ctx.drawImage(img, dx, dy, drawW, drawH);
+  ctx.drawImage(media, dx, dy, drawW, drawH);
 }
 
 function drawSceneVisualLayer(
   ctx: CanvasRenderingContext2D,
   scene: AutoRenderScene,
   sceneIdx: number,
-  img: HTMLImageElement | null,
+  media: HTMLImageElement | HTMLVideoElement | null,
   width: number,
   height: number,
   progress01: number,
   extraScale = 1
 ) {
-  if (img) {
-    drawKenBurnsImage(ctx, img, width, height, scene.motion, progress01, extraScale);
+  if (media) {
+    drawKenBurnsMedia(ctx, media, width, height, scene.motion, progress01, extraScale);
   } else {
     drawFallbackBackdrop(ctx, width, height, sceneIdx, progress01);
   }
@@ -219,12 +278,14 @@ export async function renderAutomatedDocumentaryVideo(
   const totalDurationSec = Math.max(1, opts.audioBuffer.duration);
   const captionSegments = buildSceneCaptionSegments(opts.scenes);
 
-  opts.onProgress?.(4, 'Loading copyright-safe stock visuals into canvas...');
+  opts.onProgress?.(4, 'Loading copyright-safe stock photos & video clips into canvas...');
   const loadedImages: Array<HTMLImageElement | null> = [];
+  const loadedVideos: Array<HTMLVideoElement | null> = [];
   const loadedSecondaryImages: Array<HTMLImageElement | null> = [];
   for (let i = 0; i < opts.scenes.length; i++) {
     if (opts.signal?.aborted) throw new Error('Video render cancelled.');
     loadedImages.push(await loadImageBitmapSafe(opts.scenes[i].imageSourceUrl));
+    loadedVideos.push(opts.scenes[i].videoSourceUrl ? await loadVideoElementSafe(opts.scenes[i].videoSourceUrl) : null);
     const secUrl = opts.scenes[i].secondaryImageSourceUrl;
     loadedSecondaryImages.push(
       secUrl && secUrl !== opts.scenes[i].imageSourceUrl ? await loadImageBitmapSafe(secUrl) : null
@@ -268,11 +329,14 @@ export async function renderAutomatedDocumentaryVideo(
       targetDur: number,
       extraScale = 1
     ) => {
+      const primaryVideo = loadedVideos[targetIdx];
       const primaryImg = loadedImages[targetIdx];
+      const primaryMedia: HTMLImageElement | HTMLVideoElement | null =
+        primaryVideo && primaryVideo.readyState >= 2 ? primaryVideo : primaryImg;
       const secondaryImg = loadedSecondaryImages[targetIdx];
       const cutAt = targetDur * 0.48;
       if (!secondaryImg || targetDur < 3.5 || targetElapsed < cutAt) {
-        drawSceneVisualLayer(ctx, targetScene, targetIdx, primaryImg, width, height, targetProg, extraScale);
+        drawSceneVisualLayer(ctx, targetScene, targetIdx, primaryMedia, width, height, targetProg, extraScale);
         return;
       }
       const cutFadeDur = 0.45;
@@ -280,13 +344,13 @@ export async function renderAutomatedDocumentaryVideo(
       const altMotion: SceneMotion = targetScene.motion === 'zoom-in' ? 'pan-left' : 'zoom-in';
       const subProg = Math.min(1, cutElapsed / Math.max(0.5, targetDur - cutAt));
       if (cutElapsed < cutFadeDur) {
-        drawSceneVisualLayer(ctx, targetScene, targetIdx, primaryImg, width, height, targetProg, extraScale);
+        drawSceneVisualLayer(ctx, targetScene, targetIdx, primaryMedia, width, height, targetProg, extraScale);
         ctx.save();
         ctx.globalAlpha = Math.min(1, cutElapsed / cutFadeDur);
-        drawKenBurnsImage(ctx, secondaryImg, width, height, altMotion, subProg, extraScale);
+        drawKenBurnsMedia(ctx, secondaryImg, width, height, altMotion, subProg, extraScale);
         ctx.restore();
       } else {
-        drawKenBurnsImage(ctx, secondaryImg, width, height, altMotion, subProg, extraScale);
+        drawKenBurnsMedia(ctx, secondaryImg, width, height, altMotion, subProg, extraScale);
       }
     };
 
@@ -511,6 +575,52 @@ export async function renderAutomatedDocumentaryVideo(
       }
     }
 
+    // Optional closing documentary outro card (last 2.1s)
+    if (opts.showOutroCard && totalDurationSec > 4.5 && clamped > totalDurationSec - 2.1) {
+      const remaining = totalDurationSec - clamped;
+      const fadeIn = Math.min(1, (2.1 - remaining) / 0.35);
+      const fadeOut = Math.min(1, remaining / 0.3);
+      const outAlpha = Math.max(0, Math.min(1, fadeIn * fadeOut));
+      if (outAlpha > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = outAlpha;
+        ctx.fillStyle = 'rgba(7, 11, 20, 0.86)';
+        ctx.fillRect(0, 0, width, height);
+
+        const cardW = Math.min(maxCaptionWidth, width - padX * 2);
+        const cardH = opts.aspect === '9:16' ? 240 : 210;
+        const cardX = (width - cardW) / 2;
+        const cardY = (height - cardH) / 2;
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.78)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(cardX, cardY, cardW, cardH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.direction = 'ltr';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#34d399';
+        ctx.font = `700 ${opts.aspect === '9:16' ? 24 : 22}px system-ui, -apple-system, sans-serif`;
+        ctx.fillText('Thanks for Watching · Subscribe for More', width / 2, cardY + 56, cardW - 44);
+
+        const isTitleRtl = /[\u0600-\u06FF\u0750-\u077F]/.test(cleanTitle);
+        ctx.direction = isTitleRtl ? 'rtl' : 'ltr';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 ${opts.aspect === '9:16' ? 30 : 32}px system-ui, -apple-system, 'Noto Nastaliq Urdu', sans-serif`;
+        ctx.fillText(cleanTitle, width / 2, cardY + 122, cardW - 48);
+
+        ctx.direction = 'ltr';
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '500 17px system-ui, -apple-system, sans-serif';
+        ctx.fillText('Produced with copyright-free visuals & original narration', width / 2, cardY + cardH - 36, cardW - 44);
+        ctx.restore();
+      }
+    }
+
     // Progress bar & clock
     const pct = Math.min(1, clamped / totalDurationSec);
     const barY = height - 48;
@@ -623,6 +733,12 @@ export async function renderAutomatedDocumentaryVideo(
           if (encoderErr) throw encoderErr;
 
           const sec = frameIdx / FPS;
+          let activeVidIdx = opts.scenes.findIndex((s) => sec >= s.startSec && sec <= s.endSec);
+          if (activeVidIdx < 0) activeVidIdx = opts.scenes.length - 1;
+          const activeVid = loadedVideos[activeVidIdx];
+          if (activeVid) {
+            await seekVideoBounded(activeVid, Math.max(0, sec - opts.scenes[activeVidIdx].startSec));
+          }
           drawFrame(sec);
           const timestampUs = Math.round((frameIdx * 1_000_000) / FPS);
           const durationUs = Math.round(1_000_000 / FPS);
@@ -733,6 +849,9 @@ export async function renderAutomatedDocumentaryVideo(
       );
 
       drawFrame(0);
+      loadedVideos.forEach((v) => {
+        if (v) void v.play().catch(() => {});
+      });
       recorder.start(250);
       const t0 = audioCtx.currentTime;
       srcNode.start(t0);
@@ -756,8 +875,104 @@ export async function renderAutomatedDocumentaryVideo(
     for (const img of loadedImages) {
       if (img?.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
     }
+    for (const vid of loadedVideos) {
+      if (vid?.src.startsWith('blob:')) {
+        vid.pause();
+        URL.revokeObjectURL(vid.src);
+      }
+    }
     for (const img of loadedSecondaryImages) {
       if (img?.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
     }
+  }
+}
+
+/**
+ * Generates an instant high-contrast 1280x720 (or vertical 720x1280) YouTube Thumbnail PNG.
+ */
+export async function renderYouTubeThumbnailBlob(opts: {
+  title: string;
+  calloutText?: string;
+  imageUrl?: string;
+  aspect?: VideoAspect;
+}): Promise<Blob> {
+  const aspect = opts.aspect || '16:9';
+  const width = aspect === '9:16' ? 720 : aspect === '1:1' ? 1080 : 1280;
+  const height = aspect === '9:16' ? 1280 : aspect === '1:1' ? 1080 : 720;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('Thumbnail canvas unavailable.');
+
+  const bgImg = await loadImageBitmapSafe(opts.imageUrl);
+  try {
+    if (bgImg) {
+      drawKenBurnsMedia(ctx, bgImg, width, height, 'zoom-in', 0.35, 1.0);
+    } else {
+      drawFallbackBackdrop(ctx, width, height, 0, 0.45);
+    }
+
+    // High-contrast cinematic vignette + bottom-heavy readability scrim
+    const scrim = ctx.createLinearGradient(0, 0, 0, height);
+    scrim.addColorStop(0, 'rgba(6, 10, 18, 0.32)');
+    scrim.addColorStop(0.45, 'rgba(6, 10, 18, 0.56)');
+    scrim.addColorStop(1, 'rgba(6, 10, 18, 0.94)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, width, height);
+
+    const pad = Math.round(width * 0.065);
+    const maxW = width - pad * 2;
+    const cleanTitle = (opts.title || 'Documentary Video').trim().slice(0, 90);
+    const isRtl = /[\u0600-\u06FF\u0750-\u077F]/.test(cleanTitle);
+
+    // Optional top highlight hook pill
+    const badge = (opts.calloutText || '').trim().slice(0, 50);
+    if (badge) {
+      const bFont = aspect === '9:16' ? 30 : 28;
+      ctx.font = `800 ${bFont}px system-ui, -apple-system, 'Noto Nastaliq Urdu', sans-serif`;
+      const bw = Math.min(maxW, ctx.measureText(badge).width + 52);
+      const bx = isRtl ? width - pad - bw : pad;
+      const by = aspect === '9:16' ? Math.round(height * 0.22) : Math.round(height * 0.14);
+
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, 58, 10);
+      ctx.fill();
+
+      ctx.fillStyle = '#0b1322';
+      ctx.direction = /[\u0600-\u06FF\u0750-\u077F]/.test(badge) ? 'rtl' : 'ltr';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badge, bx + bw / 2, by + 29, bw - 32);
+    }
+
+    const tSize = aspect === '9:16' ? 62 : 68;
+    const lineH = Math.round(tSize * 1.24);
+    ctx.font = `800 ${tSize}px system-ui, -apple-system, 'Noto Nastaliq Urdu', sans-serif`;
+    const lines = wrapCaptionLines(ctx, cleanTitle, maxW - 16, 3);
+    const startY = height - pad - lines.length * lineH;
+
+    ctx.direction = isRtl ? 'rtl' : 'ltr';
+    ctx.textAlign = isRtl ? 'right' : 'left';
+    ctx.textBaseline = 'top';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 4;
+    ctx.fillStyle = '#ffffff';
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, isRtl ? width - pad : pad, startY + idx * lineH, maxW);
+    });
+    ctx.shadowColor = 'transparent';
+
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('Could not export thumbnail PNG.'));
+      }, 'image/png');
+    });
+  } finally {
+    if (bgImg?.src.startsWith('blob:')) URL.revokeObjectURL(bgImg.src);
   }
 }
