@@ -27,6 +27,7 @@ export interface AutoRenderOptions {
   audioBuffer: AudioBuffer;
   showCaptions: boolean;
   showLowerThirds: boolean;
+  showIntroTitle?: boolean;
   signal?: AbortSignal;
   onProgress?: (pct: number, stageLabel: string) => void;
 }
@@ -469,6 +470,44 @@ export async function renderAutomatedDocumentaryVideo(
           const y = boxY + 18 + lineHeight * idx + lineHeight / 2;
           ctx.fillText(line, width / 2, y, maxCaptionWidth - 36);
         });
+      }
+    }
+
+    // Optional opening cinematic documentary title bumper (first 2.0s)
+    if (opts.showIntroTitle && clamped < 2.05) {
+      const fadeIn = Math.min(1, clamped / 0.35);
+      const fadeOut = Math.min(1, (2.05 - clamped) / 0.4);
+      const titleAlpha = Math.max(0, Math.min(1, fadeIn * fadeOut));
+      if (titleAlpha > 0.02) {
+        const isTitleRtl = /[\u0600-\u06FF\u0750-\u077F]/.test(cleanTitle);
+        ctx.save();
+        ctx.globalAlpha = titleAlpha;
+        ctx.fillStyle = 'rgba(6, 10, 18, 0.56)';
+        ctx.fillRect(0, 0, width, height);
+
+        const tFont = opts.aspect === '9:16' ? 40 : 44;
+        ctx.font = `800 ${tFont}px system-ui, -apple-system, 'Noto Nastaliq Urdu', sans-serif`;
+        const titleLines = wrapCaptionLines(ctx, cleanTitle, maxCaptionWidth - 60, 2);
+        const titleLh = Math.round(tFont * 1.32);
+        const cardH = titleLines.length * titleLh + 52;
+        const cardY = Math.round(height * 0.36 - cardH / 2);
+
+        ctx.fillStyle = 'rgba(13, 19, 34, 0.90)';
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(padX, cardY, maxCaptionWidth, cardH, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.direction = isTitleRtl ? 'rtl' : 'ltr';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        titleLines.forEach((line, idx) => {
+          ctx.fillText(line, width / 2, cardY + 26 + titleLh * idx + titleLh / 2, maxCaptionWidth - 52);
+        });
+        ctx.restore();
       }
     }
 

@@ -3,6 +3,7 @@ import {
   decodeAudioBlob,
   decodeCustomAudioFile,
   mixAutomationAudio,
+  splitSinglePcmIntoScenes,
   type MusicMood,
   type SfxCue,
 } from './audio-fx';
@@ -15,6 +16,7 @@ import {
 import {
   CUSTOM_STYLE_ID,
   SPEAKING_STYLES,
+  findSpeakingStyleByPromptOrLabel,
   mountSpeakingStyleCombobox,
   type StyleComboboxHandle,
 } from './speaking-styles';
@@ -60,6 +62,79 @@ interface AutomationSceneState {
   searching: boolean;
 }
 
+interface PresetConfig {
+  label: string;
+  styleId: string;
+  voice: string;
+  sceneCount: string;
+  musicMood: MusicMood;
+  musicVol: string;
+  sfxVol: string;
+  transitionMode: string;
+  aspect: VideoAspect;
+}
+
+const AUTOMATION_PRESETS: Record<string, PresetConfig> = {
+  rathee_explainer: {
+    label: 'Explainer Documentary (16:9)',
+    styleId: 'documentary',
+    voice: 'Charon',
+    sceneCount: '6',
+    musicMood: 'documentary',
+    musicVol: '0.4',
+    sfxVol: '0.5',
+    transitionMode: '__auto__',
+    aspect: '16:9',
+  },
+  shorts_reel: {
+    label: 'YouTube Shorts / Reels (9:16)',
+    styleId: 'fast_energetic',
+    voice: 'Puck',
+    sceneCount: '4',
+    musicMood: 'uplifting',
+    musicVol: '0.4',
+    sfxVol: '0.75',
+    transitionMode: 'zoom-reveal',
+    aspect: '9:16',
+  },
+  history_mystery: {
+    label: 'History & Mystery (16:9)',
+    styleId: 'mystery_detective',
+    voice: 'Orus',
+    sceneCount: '6',
+    musicMood: 'mystery',
+    musicVol: '0.4',
+    sfxVol: '0.5',
+    transitionMode: 'dip-black',
+    aspect: '16:9',
+  },
+  science_space: {
+    label: 'Science & Space (16:9)',
+    styleId: 'teacher_explainer',
+    voice: 'Iapetus',
+    sceneCount: '6',
+    musicMood: 'uplifting',
+    musicVol: '0.4',
+    sfxVol: '0.5',
+    transitionMode: 'zoom-reveal',
+    aspect: '16:9',
+  },
+  calm_story: {
+    label: 'Reflective Storyteller (16:9)',
+    styleId: 'storyteller',
+    voice: 'Aoede',
+    sceneCount: '6',
+    musicMood: 'spiritual',
+    musicVol: '0.2',
+    sfxVol: '0.3',
+    transitionMode: 'crossfade',
+    aspect: '16:9',
+  },
+};
+
+type PipelineStageId = 'plan' | 'media' | 'voice' | 'mix' | 'render';
+type PipelineStageState = 'pending' | 'active' | 'done' | 'error';
+
 export interface AutomationMountHooks {
   getCurrentUser: () => User | null;
   isByokActive: () => boolean;
@@ -79,6 +154,14 @@ function esc(raw: string): string {
 
 function makeSceneId(): string {
   return `sc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function ensureSentenceStop(raw: string): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (/[.!?۔؟]$/.test(clean)) return clean;
+  const isUrduOrArabic = /[\u0600-\u06FF\u0750-\u077F]/.test(clean);
+  return `${clean}${isUrduOrArabic ? '۔' : '.'}`;
 }
 
 async function fetchDirectByokStoryboard(opts: {
@@ -199,6 +282,7 @@ async function synthesizeSceneVoice(opts: {
   voice: string;
   style: string;
   text: string;
+  signal?: AbortSignal;
 }): Promise<{ pcm: Uint8Array; sampleRate: number }> {
   if (opts.useByok && opts.byokKey) {
     const models = getModelFallbackOrder(opts.model);
@@ -206,6 +290,7 @@ async function synthesizeSceneVoice(opts: {
     for (const m of models) {
       const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
         method: 'POST',
+        signal: opts.signal,
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': opts.byokKey,
@@ -230,7 +315,7 @@ async function synthesizeSceneVoice(opts: {
       const inline = (parsed.candidates?.[0]?.content?.parts || [])
         .map((p) => p.inlineData)
         .find((d) => d && d.data);
-      if (!inline) throw new Error('Speech model returned no audio for scene.');
+      if (!inline) throw new Error('Speech model returned no audio.');
       const dec = toPcm(inline);
       return { pcm: dec.pcm, sampleRate: dec.rate };
     }
@@ -239,6 +324,7 @@ async function synthesizeSceneVoice(opts: {
 
   const res = await fetch('/api/tts', {
     method: 'POST',
+    signal: opts.signal,
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${opts.token}`,
@@ -256,6 +342,83 @@ async function synthesizeSceneVoice(opts: {
   }
   const dec = toPcm(data.audio);
   return { pcm: dec.pcm, sampleRate: dec.rate };
+}
+
+/**
+ * Combines all scene scripts into the fewest possible TTS calls (typically 1 single call for 3-8 scenes)
+ * so speaking style, prosody, and expressions remain seamless while saving API quota.
+ */
+async function synthesizeAllScenesSingleBatch(opts: {
+  scenes: AutomationSceneState[];
+  token: string;
+  byokKey: string;
+  useByok: boolean;
+  model: string;
+  voice: string;
+  style: string;
+  signal: AbortSignal;
+  onBatchProgress?: (batchIdx: number, totalBatches: number) => void;
+}): Promise<Array<{ pcmBytes: Uint8Array; sampleRate: number }>> {
+  const MAX_BATCH_CHARS = 4200;
+  const batches: AutomationSceneState[][] = [];
+  let currentBatch: AutomationSceneState[] = [];
+  let currentLen = 0;
+
+  for (const sc of opts.scenes) {
+    const clean = ensureSentenceStop(sc.narrationText);
+    const cleanChars = [...clean].length;
+    if (cleanChars > MAX_BATCH_CHARS) {
+      if (currentBatch.length) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentLen = 0;
+      }
+      batches.push([sc]);
+      continue;
+    }
+    const separatorChars = currentBatch.length ? 2 : 0;
+    if (currentBatch.length && currentLen + separatorChars + cleanChars > MAX_BATCH_CHARS) {
+      batches.push(currentBatch);
+      currentBatch = [sc];
+      currentLen = cleanChars;
+    } else {
+      currentBatch.push(sc);
+      currentLen += separatorChars + cleanChars;
+    }
+  }
+  if (currentBatch.length) batches.push(currentBatch);
+
+  const out: Array<{ pcmBytes: Uint8Array; sampleRate: number }> = [];
+  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+    if (opts.signal.aborted) throw new Error('Video build cancelled.');
+    opts.onBatchProgress?.(bIdx + 1, batches.length);
+    const group = batches[bIdx];
+    const combinedText = group
+      .map((s) => ensureSentenceStop(s.narrationText).slice(0, MAX_BATCH_CHARS))
+      .join('\n\n');
+    const { pcm, sampleRate } = await synthesizeSceneVoice({
+      token: opts.token,
+      byokKey: opts.byokKey,
+      useByok: opts.useByok,
+      model: opts.model,
+      voice: opts.voice,
+      style: opts.style,
+      text: combinedText,
+      signal: opts.signal,
+    });
+    const perSceneSlices = splitSinglePcmIntoScenes(
+      pcm,
+      sampleRate,
+      group.map((s) => s.narrationText)
+    );
+    for (let i = 0; i < group.length; i++) {
+      out.push({
+        pcmBytes: perSceneSlices[i] || new Uint8Array(0),
+        sampleRate,
+      });
+    }
+  }
+  return out;
 }
 
 export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise<void> {
@@ -294,6 +457,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   workspace.hidden = false;
 
   const quotaTextEl = document.getElementById('autoQuotaText');
+  const presetsBar = document.getElementById('autoPresetsBar');
   const modeSel = document.getElementById('autoInputMode') as HTMLSelectElement | null;
   const topicWrap = document.getElementById('autoTopicWrap');
   const scriptWrap = document.getElementById('autoScriptWrap');
@@ -307,14 +471,16 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   const customStyleWrap = document.getElementById('autoCustomStyleWrap');
   const customStyleInput = document.getElementById('autoCustomStyleInput') as HTMLInputElement | null;
 
+  const oneClickBuildBtn = document.getElementById('autoOneClickBuildBtn') as HTMLButtonElement | null;
   const planBtn = document.getElementById('autoPlanBtn') as HTMLButtonElement | null;
   const splitLocalBtn = document.getElementById('autoSplitLocalBtn') as HTMLButtonElement | null;
   const planStatus = document.getElementById('autoPlanStatus');
   const planErr = document.getElementById('autoPlanErr');
 
+  const advancedScenesDetails = document.getElementById('autoAdvancedScenesDetails') as HTMLDetailsElement | null;
+  const sceneBadgeCount = document.getElementById('autoSceneBadgeCount');
   const scenesContainer = document.getElementById('autoScenesList');
   const addSceneBtn = document.getElementById('autoAddSceneBtn') as HTMLButtonElement | null;
-  const storyboardSection = document.getElementById('autoStoryboardCard');
 
   const musicMoodSel = document.getElementById('autoMusicMood') as HTMLSelectElement | null;
   const musicVolSel = document.getElementById('autoMusicVol') as HTMLSelectElement | null;
@@ -327,7 +493,9 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   const customAudioFile = document.getElementById('autoCustomAudioFile') as HTMLInputElement | null;
   const customAudioInfo = document.getElementById('autoCustomAudioInfo');
 
+  const transitionModeSel = document.getElementById('autoTransitionMode') as HTMLSelectElement | null;
   const aspectSel = document.getElementById('autoAspectSelect') as HTMLSelectElement | null;
+  const showIntroCardChk = document.getElementById('autoShowIntroCard') as HTMLInputElement | null;
   const showCaptionsChk = document.getElementById('autoShowCaptions') as HTMLInputElement | null;
   const showLowerThirdsChk = document.getElementById('autoShowLowerThirds') as HTMLInputElement | null;
 
@@ -336,6 +504,14 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   const renderProgress = document.getElementById('autoRenderProgress') as HTMLProgressElement | null;
   const renderStatus = document.getElementById('autoRenderStatus');
   const renderErr = document.getElementById('autoRenderErr');
+
+  const stepEls: Record<PipelineStageId, HTMLLIElement | null> = {
+    plan: document.getElementById('autoStepPlan') as HTMLLIElement | null,
+    media: document.getElementById('autoStepMedia') as HTMLLIElement | null,
+    voice: document.getElementById('autoStepVoice') as HTMLLIElement | null,
+    mix: document.getElementById('autoStepMix') as HTMLLIElement | null,
+    render: document.getElementById('autoStepRender') as HTMLLIElement | null,
+  };
 
   const outputCard = document.getElementById('autoOutputCard');
   const previewVideo = document.getElementById('autoPreviewVideo') as HTMLVideoElement | null;
@@ -350,7 +526,6 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
   if (!scenesContainer) return;
 
-  // Populate Voices & Models
   if (voiceSel && !voiceSel.options.length) {
     VOICES.forEach((v) => {
       const opt = document.createElement('option');
@@ -404,6 +579,33 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   let lastSubtitleSegments: SubtitleSegment[] = [];
   let activeRenderAbort: AbortController | null = null;
   let previewAudioEl: HTMLAudioElement | null = null;
+  let isBusy = false;
+
+  const setStepState = (stage: PipelineStageId, state: PipelineStageState, labelText?: string) => {
+    const el = stepEls[stage];
+    if (!el) return;
+    el.dataset.state = state;
+    const badge = el.querySelector('.auto-step-state');
+    if (badge) {
+      badge.textContent =
+        labelText ||
+        (state === 'pending'
+          ? 'Waiting'
+          : state === 'active'
+            ? 'Working…'
+            : state === 'done'
+              ? 'Done'
+              : 'Stopped');
+    }
+  };
+
+  const resetPipelineSteps = () => {
+    setStepState('plan', 'pending', 'Waiting');
+    setStepState('media', 'pending', 'Waiting');
+    setStepState('voice', 'pending', 'Waiting');
+    setStepState('mix', 'pending', 'Waiting');
+    setStepState('render', 'pending', 'Waiting');
+  };
 
   const revokeOutputs = () => {
     if (activeVideoUrl) URL.revokeObjectURL(activeVideoUrl);
@@ -414,6 +616,15 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
   const announceMilestone = (msg: string) => {
     if (renderStatus) renderStatus.textContent = msg;
+  };
+
+  const setBusyState = (busy: boolean) => {
+    isBusy = busy;
+    if (oneClickBuildBtn) oneClickBuildBtn.disabled = busy;
+    if (planBtn) planBtn.disabled = busy;
+    if (buildVideoBtn) buildVideoBtn.disabled = busy;
+    if (splitLocalBtn) splitLocalBtn.disabled = busy;
+    if (cancelVideoBtn) cancelVideoBtn.hidden = !busy;
   };
 
   const refreshQuota = async () => {
@@ -441,7 +652,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       if (!data.allowVideoAutomation) {
         quotaTextEl.textContent = 'Video Automation is currently paused by the site administrator.';
       } else {
-        quotaTextEl.textContent = `Free automated documentaries remaining today: ${data.remainingVideos} of ${data.limitVideos} (or use your own Gemini API key in Speech Studio for unlimited).`;
+        quotaTextEl.textContent = `Free automated documentaries remaining today: ${data.remainingVideos} of ${data.limitVideos} (plus 1-call single-batch audio to save speech quota).`;
       }
     } catch {
       quotaTextEl.textContent = 'Ready to plan and render automated documentaries.';
@@ -450,7 +661,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
   await refreshQuota();
 
-  const searchStockForScene = async (sceneId: string, query: string) => {
+  const searchStockForScene = async (sceneId: string, query: string, signal?: AbortSignal) => {
     const target = scenesState.find((s) => s.id === sceneId);
     if (!target || query.trim().length < 2) return;
     target.searching = true;
@@ -458,6 +669,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     try {
       const token = await user.getIdToken();
       const res = await fetch(`/api/stock-search?type=image&q=${encodeURIComponent(query.trim())}`, {
+        signal,
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
@@ -486,7 +698,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   };
 
   const renderScenes = () => {
-    if (storyboardSection) storyboardSection.hidden = scenesState.length === 0;
+    if (advancedScenesDetails) advancedScenesDetails.hidden = scenesState.length === 0;
+    if (sceneBadgeCount) sceneBadgeCount.textContent = String(scenesState.length);
     scenesContainer.innerHTML = '';
 
     scenesState.forEach((sc, idx) => {
@@ -521,7 +734,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
               )
               .join('')}
           </div>`
-        : `<p class="hint">${sc.searching ? 'Searching Wikimedia Commons, NASA, and Openverse…' : 'Search keywords below to load free copyright-safe visuals, or use the clean documentary gradient backdrop.'}</p>`;
+        : `<p class="hint">${sc.searching ? 'Searching Wikimedia Commons, NASA, and Openverse…' : 'Stock visuals are matched automatically during build, or search custom English keywords below.'}</p>`;
 
       card.innerHTML = `
         <div class="auto-scene-head">
@@ -591,17 +804,16 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
             <div class="auto-search-row">
               <div style="flex:1 1 220px">
-                <label for="sc-vq-${sc.id}">Stock visual search keywords (English)</label>
+                <label for="sc-vq-${sc.id}">Optional: change stock photo keywords (English)</label>
                 <input id="sc-vq-${sc.id}" type="text" maxlength="120" data-field="visualQuery" value="${esc(sc.visualQuery)}">
               </div>
-              <button type="button" class="sec" data-action="search-visuals" aria-label="Search free stock photos for Scene ${idx + 1}">Find Photos</button>
+              <button type="button" class="sec" data-action="search-visuals" aria-label="Search alternative stock photos for Scene ${idx + 1}">Swap Photo</button>
             </div>
             ${candButtonsHtml}
           </div>
         </div>
       `;
 
-      // Bind inputs & actions
       card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('[data-field]').forEach((el) => {
         const evtName = el.tagName === 'SELECT' ? 'change' : 'input';
         el.addEventListener(evtName, () => {
@@ -676,9 +888,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
               outroPadSec: 0.1,
             });
             const url = URL.createObjectURL(mixedPreview.wavBlob);
-            if (previewAudioEl) {
-              previewAudioEl.pause();
-            }
+            if (previewAudioEl) previewAudioEl.pause();
             previewAudioEl = new Audio(url);
             previewAudioEl.onended = () => URL.revokeObjectURL(url);
             await previewAudioEl.play();
@@ -695,6 +905,42 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       scenesContainer.appendChild(card);
     });
   };
+
+  presetsBar?.addEventListener('click', (ev) => {
+    if (isBusy) return;
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-preset]');
+    if (!btn) return;
+    const key = btn.dataset.preset || '';
+    const preset = AUTOMATION_PRESETS[key];
+    if (!preset) return;
+
+    presetsBar.querySelectorAll<HTMLButtonElement>('button[data-preset]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b === btn));
+    });
+
+    if (voiceSel && VOICES.includes(preset.voice)) voiceSel.value = preset.voice;
+    if (sceneCountSel) sceneCountSel.value = preset.sceneCount;
+    if (musicMoodSel) {
+      musicMoodSel.value = preset.musicMood;
+      if (cc0AudioWrap) cc0AudioWrap.hidden = true;
+      if (customAudioWrap) customAudioWrap.hidden = true;
+    }
+    if (musicVolSel) musicVolSel.value = preset.musicVol;
+    if (sfxVolSel) sfxVolSel.value = preset.sfxVol;
+    if (transitionModeSel) transitionModeSel.value = preset.transitionMode;
+    if (aspectSel) aspectSel.value = preset.aspect;
+
+    const matchedStyle = findSpeakingStyleByPromptOrLabel(preset.styleId);
+    if (matchedStyle) {
+      selectedStylePrompt = matchedStyle.prompt;
+      comboboxHandle?.setSelectedByPrompt(preset.styleId);
+      if (customStyleWrap) customStyleWrap.hidden = true;
+    }
+
+    const note = `Applied template: ${preset.label}. Enter your topic or script and click Create & Render Complete Video.`;
+    if (planStatus) planStatus.textContent = note;
+    announceMilestone(note);
+  });
 
   modeSel?.addEventListener('change', () => {
     const isScript = modeSel.value === 'script';
@@ -769,81 +1015,61 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     }
   });
 
-  splitLocalBtn?.addEventListener('click', async () => {
-    const raw = (scriptInput?.value || '').trim();
-    if (planErr) planErr.textContent = '';
-    if (raw.length < 20) {
-      if (planErr) planErr.textContent = 'Switch Input Mode to "Paste Your Script" and enter at least 20 characters first.';
-      return;
-    }
-    const paras = raw
-      .split(/\n{2,}/)
-      .map((p) => p.trim())
-      .filter((p) => p.length > 5);
-    const chunks = paras.length >= 2 ? paras : raw.split(/(?<=[.!?۔])\s+/).reduce<string[]>((acc, s) => {
-      if (!acc.length || acc[acc.length - 1].length > 180) acc.push(s);
-      else acc[acc.length - 1] += ` ${s}`;
-      return acc;
-    }, []);
-    scenesState = chunks.slice(0, maxAllowedScenes).map((text, idx) => ({
-      id: makeSceneId(),
-      sceneTitle: `Chapter ${idx + 1}`,
-      calloutText: '',
-      narrationText: text,
-      visualQuery: topicInput?.value.trim() || 'education documentary nature science',
-      visualAltHint: `Visual background for Chapter ${idx + 1}`,
-      transition: 'crossfade',
-      motion: idx % 2 === 0 ? 'zoom-in' : 'pan-right',
-      sfxCue: idx === 0 ? 'chime' : 'whoosh',
-      candidates: [],
-      selectedCandidateIdx: 0,
-      searching: true,
-    }));
-    renderScenes();
-    if (planStatus) planStatus.textContent = `Split script into ${scenesState.length} scenes and searching free visuals…`;
-    await Promise.all(scenesState.map((s) => searchStockForScene(s.id, s.visualQuery)));
-    if (planStatus) planStatus.textContent = `Ready: ${scenesState.length} scenes loaded with copyright-safe visuals.`;
-  });
-
-  planBtn?.addEventListener('click', async () => {
-    if (planErr) planErr.textContent = '';
-    if (planStatus) planStatus.textContent = '';
+  const validateInputBeforeBuild = (): { mode: 'topic' | 'script'; topic: string; scriptText: string } | null => {
     const mode = modeSel?.value === 'script' ? 'script' : 'topic';
     const topic = topicInput?.value.trim() || '';
     const scriptText = scriptInput?.value.trim() || '';
     if (mode === 'topic' && topic.length < 3) {
-      if (planErr) planErr.textContent = 'Enter a documentary topic (at least 3 characters).';
+      const msg = 'Enter a documentary topic (at least 3 characters).';
+      if (planErr) planErr.textContent = msg;
+      if (renderErr) renderErr.textContent = msg;
       topicInput?.focus();
-      return;
+      return null;
     }
     if (mode === 'script' && scriptText.length < 20) {
-      if (planErr) planErr.textContent = 'Paste at least 20 characters of script text.';
+      const msg = 'Paste at least 20 characters of script text.';
+      if (planErr) planErr.textContent = msg;
+      if (renderErr) renderErr.textContent = msg;
       scriptInput?.focus();
-      return;
+      return null;
     }
+    return { mode, topic, scriptText };
+  };
+
+  const runStoryboardAndStockPipeline = async (
+    signal: AbortSignal,
+    preserveMusicChoice: boolean
+  ): Promise<void> => {
+    const validated = validateInputBeforeBuild();
+    if (!validated) throw new Error('Input required.');
 
     const activeStyleLabel = comboboxHandle?.getSelectedOption().label || 'Documentary';
     const sceneCount = Number(sceneCountSel?.value) || 6;
     const targetLang = langSel?.value || 'Auto';
+    const forcedTrans = transitionModeSel?.value || '__auto__';
 
-    if (planBtn) planBtn.disabled = true;
-    if (planStatus) planStatus.textContent = 'Step 1 of 2: Writing documentary script & visual storyboard…';
+    setStepState('plan', 'active', 'Writing…');
+    if (renderProgress) {
+      renderProgress.hidden = false;
+      renderProgress.value = 6;
+    }
+    announceMilestone('Step 1 of 5: Writing documentary script, callout cards & pacing…');
+
+    let plan: {
+      videoTitle: string;
+      youtubeDescription: string;
+      suggestedStyle: string;
+      suggestedMusicMood: string;
+      scenes: Array<Record<string, string>>;
+    };
 
     try {
-      let plan: {
-        videoTitle: string;
-        youtubeDescription: string;
-        suggestedStyle: string;
-        suggestedMusicMood: string;
-        scenes: Array<Record<string, string>>;
-      };
-
       if (hooks.isByokActive() && hooks.getByokKey()) {
         plan = await fetchDirectByokStoryboard({
           apiKey: hooks.getByokKey(),
-          mode,
-          topic,
-          scriptText,
+          mode: validated.mode,
+          topic: validated.topic,
+          scriptText: validated.scriptText,
           targetLang,
           sceneCount,
           styleHint: activeStyleLabel,
@@ -852,50 +1078,62 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         const token = await user.getIdToken();
         const res = await fetch('/api/automation-plan', {
           method: 'POST',
+          signal,
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify({
-            mode,
-            topic,
-            scriptText,
+            mode: validated.mode,
+            topic: validated.topic,
+            scriptText: validated.scriptText,
             targetLang,
             sceneCount,
             speakingStyle: activeStyleLabel,
           }),
         });
-        const data = (await res.json()) as {
-          ok?: boolean;
-          error?: string;
-          plan?: typeof plan;
-        };
+        const data = (await res.json()) as { ok?: boolean; error?: string; plan?: typeof plan };
         if (!res.ok || !data.plan) {
           throw new Error(data.error || `Storyboard generation failed (${res.status}).`);
         }
         plan = data.plan;
         await refreshQuota();
       }
+    } catch (err) {
+      setStepState('plan', 'error', 'Stopped');
+      throw err;
+    }
 
-      if (ytTitleInput) ytTitleInput.value = plan.videoTitle || topic || 'Documentary Video';
-      if (ytDescTextarea) ytDescTextarea.value = plan.youtubeDescription || '';
-      if (
-        musicMoodSel &&
-        ['documentary', 'calm', 'mystery', 'uplifting', 'spiritual', 'dramatic'].includes(plan.suggestedMusicMood)
-      ) {
-        musicMoodSel.value = plan.suggestedMusicMood;
-      }
+    if (signal.aborted) {
+      setStepState('plan', 'error', 'Stopped');
+      throw new Error('Video build cancelled.');
+    }
 
-      scenesState = (plan.scenes || []).map((s, idx) => ({
+    if (ytTitleInput) ytTitleInput.value = plan.videoTitle || validated.topic || 'Documentary Video';
+    if (ytDescTextarea) ytDescTextarea.value = plan.youtubeDescription || '';
+    if (
+      !preserveMusicChoice &&
+      musicMoodSel &&
+      ['documentary', 'calm', 'mystery', 'uplifting', 'spiritual', 'dramatic'].includes(plan.suggestedMusicMood)
+    ) {
+      musicMoodSel.value = plan.suggestedMusicMood;
+    }
+
+    scenesState = (plan.scenes || []).map((s, idx) => {
+      const plannedTrans = ['crossfade', 'slide-left', 'slide-right', 'zoom-reveal', 'dip-black', 'cut'].includes(
+        s.transition
+      )
+        ? (s.transition as SceneTransition)
+        : 'crossfade';
+      return {
         id: makeSceneId(),
         sceneTitle: s.sceneTitle || `Scene ${idx + 1}`,
         calloutText: (s.calloutText || '').slice(0, 60),
         narrationText: s.narrationText || '',
         visualQuery: s.visualQuery || 'nature sky science',
         visualAltHint: s.visualAltHint || s.sceneTitle || `Scene ${idx + 1}`,
-        transition: (['crossfade', 'slide-left', 'slide-right', 'zoom-reveal', 'dip-black', 'cut'].includes(s.transition)
-          ? s.transition
-          : 'crossfade') as SceneTransition,
+        transition:
+          forcedTrans !== '__auto__' ? (forcedTrans as SceneTransition) : plannedTrans,
         motion: (['zoom-in', 'zoom-out', 'pan-left', 'pan-right'].includes(s.motion)
           ? s.motion
           : 'zoom-in') as SceneMotion,
@@ -903,21 +1141,348 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         candidates: [],
         selectedCandidateIdx: 0,
         searching: true,
-      }));
+      };
+    });
 
-      renderScenes();
-      if (planStatus) {
-        planStatus.textContent = `Step 2 of 2: Searching Wikimedia Commons, NASA & Openverse for ${scenesState.length} scenes…`;
-      }
-      await Promise.all(scenesState.map((sc) => searchStockForScene(sc.id, sc.visualQuery)));
-      if (planStatus) {
-        planStatus.textContent = `Storyboard ready with ${scenesState.length} scenes and copyright-safe visuals. Review scenes below and click Build Complete MP4 Video.`;
-      }
-    } catch (err) {
-      if (planErr) planErr.textContent = err instanceof Error ? err.message : 'Storyboard creation failed.';
-    } finally {
-      if (planBtn) planBtn.disabled = false;
+    setStepState('plan', 'done', `${scenesState.length} scenes`);
+    setStepState('media', 'active', 'Searching…');
+    if (renderProgress) renderProgress.value = 18;
+    renderScenes();
+
+    announceMilestone(
+      `Step 2 of 5: Auto-matching copyright-free Wikimedia, NASA & Openverse visuals for ${scenesState.length} scenes…`
+    );
+    await Promise.all(scenesState.map((sc) => searchStockForScene(sc.id, sc.visualQuery, signal)));
+
+    if (signal.aborted) {
+      setStepState('media', 'error', 'Stopped');
+      throw new Error('Video build cancelled.');
     }
+
+    const matchedCount = scenesState.filter((s) => s.candidates.length > 0).length;
+    setStepState('media', 'done', `${matchedCount}/${scenesState.length} matched`);
+  };
+
+  const renderScenesToVideoPipeline = async (signal: AbortSignal): Promise<void> => {
+    const validScenes = scenesState.filter((s) => s.narrationText.trim().length > 0);
+    if (!validScenes.length) {
+      throw new Error('Add narration text to at least one scene before rendering.');
+    }
+
+    const activeStyle =
+      comboboxHandle?.getSelectedOption().id === CUSTOM_STYLE_ID
+        ? customStyleInput?.value.trim() || ''
+        : selectedStylePrompt;
+    const voice = voiceSel?.value || 'Charon';
+    const model = modelSel?.value || MODELS[0].id;
+    const aspect = (aspectSel?.value || '16:9') as VideoAspect;
+    const moodVal = musicMoodSel?.value || 'documentary';
+    const musicVol = Number(musicVolSel?.value ?? '0.4');
+    const sfxVol = Number(sfxVolSel?.value ?? '0.5');
+    const showLt = showLowerThirdsChk ? showLowerThirdsChk.checked : true;
+    const showCap = showCaptionsChk ? showCaptionsChk.checked : true;
+    const showIntro = showIntroCardChk ? showIntroCardChk.checked : true;
+    const forcedTrans = transitionModeSel?.value || '__auto__';
+
+    setStepState('voice', 'active', '1 request…');
+    if (renderProgress) {
+      renderProgress.hidden = false;
+      renderProgress.value = 30;
+    }
+    announceMilestone(
+      `Step 3 of 5: Generating expressive voiceover for all ${validScenes.length} scenes in a single AI speech call…`
+    );
+
+    const token = await user.getIdToken();
+    let perSceneAudio: Array<{ pcmBytes: Uint8Array; sampleRate: number }>;
+    try {
+      perSceneAudio = await synthesizeAllScenesSingleBatch({
+        scenes: validScenes,
+        token,
+        byokKey: hooks.getByokKey(),
+        useByok: hooks.isByokActive(),
+        model,
+        voice,
+        style: activeStyle,
+        signal,
+        onBatchProgress: (bIdx, totalB) => {
+          if (totalB > 1) {
+            announceMilestone(`Step 3 of 5: Generating long script voiceover batch ${bIdx} of ${totalB}…`);
+            setStepState('voice', 'active', `${bIdx}/${totalB}`);
+          }
+        },
+      });
+      setStepState('voice', 'done', 'Synced');
+    } catch (err) {
+      setStepState('voice', 'error', 'Stopped');
+      throw err;
+    }
+
+    if (signal.aborted) {
+      setStepState('mix', 'error', 'Stopped');
+      throw new Error('Video build cancelled.');
+    }
+
+    setStepState('mix', 'active', 'Mastering…');
+    if (renderProgress) renderProgress.value = 50;
+    announceMilestone('Step 4 of 5: Mastering broadcast EQ, sound effects & auto-ducked background music…');
+
+    const sceneAudios = validScenes.map((scItem, i) => ({
+      pcmBytes: perSceneAudio[i].pcmBytes,
+      sampleRate: perSceneAudio[i].sampleRate,
+      pauseAfterSec: i === validScenes.length - 1 ? 0.6 : 0.45,
+      sfxCue: scItem.sfxCue,
+      hasCallout: showLt && scItem.calloutText.trim().length > 0,
+      hasSecondaryCutaway: scItem.candidates.length > 1,
+    }));
+
+    const useCustomBuf =
+      moodVal === '__custom_upload__' || moodVal === '__stock_cc0__' ? customAudioBuffer : null;
+    const effectiveMood: MusicMood =
+      moodVal === '__custom_upload__' || moodVal === '__stock_cc0__'
+        ? useCustomBuf
+          ? 'documentary'
+          : 'none'
+        : (moodVal as MusicMood);
+
+    const mixed = await mixAutomationAudio({
+      scenes: sceneAudios,
+      musicMood: effectiveMood,
+      musicVolume: musicVol,
+      sfxVolume: sfxVol,
+      customMusicBuffer: useCustomBuf,
+    });
+    setStepState('mix', 'done', `${Math.round(mixed.totalDurationSec)}s Mix`);
+
+    if (signal.aborted) {
+      setStepState('render', 'error', 'Stopped');
+      throw new Error('Video build cancelled.');
+    }
+
+    const renderScenesPayload: AutoRenderScene[] = validScenes.map((sc, idx) => {
+      const tm = mixed.timeline[idx];
+      const chosen = sc.candidates[sc.selectedCandidateIdx];
+      const secondaryCand =
+        sc.candidates.length > 1
+          ? sc.candidates[(sc.selectedCandidateIdx + 1) % sc.candidates.length]
+          : null;
+      return {
+        id: sc.id,
+        sceneTitle: sc.sceneTitle,
+        calloutText: sc.calloutText,
+        narrationText: sc.narrationText,
+        startSec: tm.startSec,
+        endSec: tm.endSec,
+        speechStartSec: tm.speechStartSec,
+        speechEndSec: tm.speechEndSec,
+        transition: forcedTrans !== '__auto__' ? (forcedTrans as SceneTransition) : sc.transition,
+        motion: sc.motion,
+        imageSourceUrl: chosen?.proxyMediaUrl || undefined,
+        secondaryImageSourceUrl: secondaryCand?.proxyMediaUrl || undefined,
+        visualAltHint: chosen?.altText || sc.visualAltHint,
+      };
+    });
+
+    lastSubtitleSegments = renderScenesPayload.map((s) => ({
+      text: s.narrationText,
+      startSec: s.speechStartSec,
+      endSec: s.speechEndSec,
+    }));
+
+    setStepState('render', 'active', '0%');
+    let lastMilestone = -1;
+    let rendered;
+    try {
+      rendered = await renderAutomatedDocumentaryVideo({
+        title: ytTitleInput?.value.trim() || topicInput?.value.trim() || 'Voice Studio Documentary',
+        aspect,
+        scenes: renderScenesPayload,
+        audioBuffer: mixed.buffer,
+        showCaptions: showCap,
+        showLowerThirds: showLt,
+        showIntroTitle: showIntro,
+        signal,
+        onProgress: (pct, label) => {
+          const totalPct = 55 + Math.round(pct * 0.45);
+          if (renderProgress) renderProgress.value = totalPct;
+          setStepState('render', 'active', `${pct}%`);
+          const bucket = Math.floor(pct / 25);
+          if (bucket !== lastMilestone) {
+            lastMilestone = bucket;
+            announceMilestone(`Step 5 of 5: ${label}`);
+          }
+        },
+      });
+    } catch (err) {
+      setStepState('render', 'error', 'Stopped');
+      throw err;
+    }
+
+    setStepState('render', 'done', `${rendered.ext.toUpperCase()} Ready`);
+    lastVideoBlob = rendered.blob;
+    lastVideoExt = rendered.ext;
+    lastAudioBlob = mixed.wavBlob;
+
+    activeVideoUrl = URL.createObjectURL(rendered.blob);
+    activeAudioUrl = URL.createObjectURL(mixed.wavBlob);
+
+    if (previewVideo) previewVideo.src = activeVideoUrl;
+    if (previewAudio) previewAudio.src = activeAudioUrl;
+
+    if (ytDescTextarea) {
+      const baseDesc = ytDescTextarea.value.split('\n\n--- Chapters & Credits ---')[0].trim();
+      const chaptersLines = renderScenesPayload.map((sc, idx) => {
+        const m = Math.floor(sc.startSec / 60);
+        const sec = Math.floor(sc.startSec % 60);
+        const stamp = `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+        return `${stamp} ${idx + 1}. ${sc.sceneTitle}`;
+      });
+      const creditsLines = validScenes
+        .map((sc, idx) => {
+          const c = sc.candidates[sc.selectedCandidateIdx];
+          return c
+            ? `Scene ${idx + 1}: "${c.title}" by ${c.author} (${c.license}) via ${c.source} - ${c.sourceUrl}`
+            : '';
+        })
+        .filter(Boolean);
+      if (selectedStockAudio) {
+        creditsLines.push(
+          `Music: "${selectedStockAudio.title}" by ${selectedStockAudio.author} (${selectedStockAudio.license}) - ${selectedStockAudio.sourceUrl}`
+        );
+      } else if (effectiveMood !== 'none') {
+        creditsLines.push('Music & SFX: Original royalty-free procedural soundtrack generated in Voice Studio');
+      }
+      ytDescTextarea.value = [
+        baseDesc,
+        '--- Chapters & Credits ---',
+        'Chapters:',
+        ...chaptersLines,
+        '',
+        'Visual & Audio Credits:',
+        ...creditsLines,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+
+    if (outputCard) {
+      outputCard.hidden = false;
+      outputCard.scrollIntoView({ block: 'nearest' });
+    }
+    announceMilestone(
+      `Complete! Rendered ${Math.round(mixed.totalDurationSec)}s ${rendered.ext.toUpperCase()} documentary (${rendered.engine === 'webcodecs-mp4' ? 'Fast WebCodecs MP4' : 'Browser Recorder'}). Ready to preview or download.`
+    );
+  };
+
+  oneClickBuildBtn?.addEventListener('click', async () => {
+    if (isBusy) return;
+    if (planErr) planErr.textContent = '';
+    if (planStatus) planStatus.textContent = '';
+    if (renderErr) renderErr.textContent = '';
+    if (!validateInputBeforeBuild()) return;
+
+    if (outputCard) outputCard.hidden = true;
+    revokeOutputs();
+    resetPipelineSteps();
+
+    activeRenderAbort = new AbortController();
+    const signal = activeRenderAbort.signal;
+    setBusyState(true);
+
+    try {
+      await runStoryboardAndStockPipeline(signal, true);
+      await renderScenesToVideoPipeline(signal);
+    } catch (err) {
+      if (renderErr) renderErr.textContent = err instanceof Error ? err.message : 'Automated build failed.';
+      announceMilestone('Build stopped. Check the error notice below.');
+    } finally {
+      activeRenderAbort = null;
+      setBusyState(false);
+      if (renderProgress) renderProgress.hidden = true;
+    }
+  });
+
+  planBtn?.addEventListener('click', async () => {
+    if (isBusy) return;
+    if (planErr) planErr.textContent = '';
+    if (planStatus) planStatus.textContent = '';
+    if (renderErr) renderErr.textContent = '';
+    if (!validateInputBeforeBuild()) return;
+
+    resetPipelineSteps();
+    activeRenderAbort = new AbortController();
+    const signal = activeRenderAbort.signal;
+    setBusyState(true);
+
+    try {
+      await runStoryboardAndStockPipeline(signal, false);
+      if (advancedScenesDetails) advancedScenesDetails.open = true;
+      const doneMsg = `Storyboard & visuals ready (${scenesState.length} scenes). Inspect scenes below or click Re-Render Edited Scenes to build MP4.`;
+      if (planStatus) planStatus.textContent = doneMsg;
+      announceMilestone(doneMsg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Storyboard creation failed.';
+      if (planErr) planErr.textContent = msg;
+      if (renderErr) renderErr.textContent = msg;
+    } finally {
+      activeRenderAbort = null;
+      setBusyState(false);
+      if (renderProgress) renderProgress.hidden = true;
+    }
+  });
+
+  splitLocalBtn?.addEventListener('click', async () => {
+    if (isBusy) return;
+    const raw = (scriptInput?.value || '').trim();
+    if (planErr) planErr.textContent = '';
+    if (renderErr) renderErr.textContent = '';
+    if (raw.length < 20) {
+      if (planErr) planErr.textContent = 'Paste at least 20 characters of your script first.';
+      scriptInput?.focus();
+      return;
+    }
+
+    resetPipelineSteps();
+    setStepState('plan', 'active', 'Splitting…');
+    const paras = raw
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 5);
+    const pieces =
+      paras.length >= 2
+        ? paras
+        : raw.split(/(?<=[.!?۔])\s+/).reduce<string[]>((acc, s) => {
+            if (!acc.length || acc[acc.length - 1].length > 180) acc.push(s);
+            else acc[acc.length - 1] += ` ${s}`;
+            return acc;
+          }, []);
+
+    const forcedTrans = transitionModeSel?.value || '__auto__';
+    scenesState = pieces.slice(0, maxAllowedScenes).map((text, idx) => ({
+      id: makeSceneId(),
+      sceneTitle: `Chapter ${idx + 1}`,
+      calloutText: '',
+      narrationText: text,
+      visualQuery: topicInput?.value.trim() || 'education documentary nature science',
+      visualAltHint: `Visual background for Chapter ${idx + 1}`,
+      transition: (forcedTrans !== '__auto__' ? forcedTrans : 'crossfade') as SceneTransition,
+      motion: idx % 2 === 0 ? 'zoom-in' : 'pan-right',
+      sfxCue: idx === 0 ? 'chime' : 'whoosh',
+      candidates: [],
+      selectedCandidateIdx: 0,
+      searching: true,
+    }));
+
+    setStepState('plan', 'done', `${scenesState.length} scenes`);
+    setStepState('media', 'active', 'Searching…');
+    renderScenes();
+    if (advancedScenesDetails) advancedScenesDetails.open = true;
+    announceMilestone(`Split script into ${scenesState.length} scenes and matching copyright-safe visuals…`);
+    await Promise.all(scenesState.map((s) => searchStockForScene(s.id, s.visualQuery)));
+    setStepState('media', 'done', 'Matched');
+    const msg = `Ready: ${scenesState.length} scenes loaded with copyright-safe visuals. Click Re-Render Edited Scenes to MP4 below.`;
+    if (planStatus) planStatus.textContent = msg;
+    announceMilestone(msg);
   });
 
   addSceneBtn?.addEventListener('click', () => {
@@ -945,212 +1510,31 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   });
 
   buildVideoBtn?.addEventListener('click', async () => {
-    if (!scenesState.length) return;
+    if (isBusy || !scenesState.length) return;
     const emptyScenes = scenesState.filter((s) => !s.narrationText.trim());
     if (emptyScenes.length === scenesState.length) {
       if (renderErr) renderErr.textContent = 'Add narration text to at least one scene before building video.';
       return;
     }
 
-    const activeStyle =
-      comboboxHandle?.getSelectedOption().id === CUSTOM_STYLE_ID
-        ? customStyleInput?.value.trim() || ''
-        : selectedStylePrompt;
-    const voice = voiceSel?.value || 'Charon';
-    const model = modelSel?.value || MODELS[0].id;
-    const aspect = (aspectSel?.value || '16:9') as VideoAspect;
-    const moodVal = musicMoodSel?.value || 'documentary';
-    const musicVol = Number(musicVolSel?.value ?? '0.4');
-    const sfxVol = Number(sfxVolSel?.value ?? '0.5');
-
     if (renderErr) renderErr.textContent = '';
     if (outputCard) outputCard.hidden = true;
     revokeOutputs();
+    setStepState('voice', 'pending', 'Waiting');
+    setStepState('mix', 'pending', 'Waiting');
+    setStepState('render', 'pending', 'Waiting');
 
     activeRenderAbort = new AbortController();
     const signal = activeRenderAbort.signal;
-    if (buildVideoBtn) buildVideoBtn.disabled = true;
-    if (cancelVideoBtn) cancelVideoBtn.hidden = false;
-    if (renderProgress) {
-      renderProgress.hidden = false;
-      renderProgress.value = 2;
-    }
+    setBusyState(true);
 
     try {
-      const token = await user.getIdToken();
-      const validScenes = scenesState.filter((s) => s.narrationText.trim().length > 0);
-      const sceneAudios: Array<{
-        pcmBytes: Uint8Array;
-        sampleRate: number;
-        pauseAfterSec: number;
-        sfxCue: SfxCue;
-        hasCallout: boolean;
-        hasSecondaryCutaway: boolean;
-      }> = [];
-
-      let lastPctAnnounced = -1;
-      for (let i = 0; i < validScenes.length; i++) {
-        if (signal.aborted) throw new Error('Video build cancelled.');
-        const pct = Math.round(((i + 0.5) / validScenes.length) * 45);
-        if (renderProgress) renderProgress.value = pct;
-        const quarter = Math.floor((i / validScenes.length) * 4);
-        if (quarter !== lastPctAnnounced) {
-          lastPctAnnounced = quarter;
-          announceMilestone(`Generating expressive narration for scene ${i + 1} of ${validScenes.length}…`);
-        }
-
-        const scItem = validScenes[i];
-        const { pcm, sampleRate } = await synthesizeSceneVoice({
-          token,
-          byokKey: hooks.getByokKey(),
-          useByok: hooks.isByokActive(),
-          model,
-          voice,
-          style: activeStyle,
-          text: scItem.narrationText.trim(),
-        });
-        const showLt = showLowerThirdsChk ? showLowerThirdsChk.checked : true;
-        sceneAudios.push({
-          pcmBytes: pcm,
-          sampleRate,
-          pauseAfterSec: i === validScenes.length - 1 ? 0.6 : 0.45,
-          sfxCue: scItem.sfxCue,
-          hasCallout: showLt && scItem.calloutText.trim().length > 0,
-          hasSecondaryCutaway: scItem.candidates.length > 1,
-        });
-      }
-
-      if (signal.aborted) throw new Error('Video build cancelled.');
-      if (renderProgress) renderProgress.value = 50;
-      announceMilestone('Mixing narration, auto-ducked background music & sound effects…');
-
-      const useCustomBuf =
-        moodVal === '__custom_upload__' || moodVal === '__stock_cc0__' ? customAudioBuffer : null;
-      const effectiveMood: MusicMood =
-        moodVal === '__custom_upload__' || moodVal === '__stock_cc0__'
-          ? useCustomBuf
-            ? 'documentary'
-            : 'none'
-          : (moodVal as MusicMood);
-
-      const mixed = await mixAutomationAudio({
-        scenes: sceneAudios,
-        musicMood: effectiveMood,
-        musicVolume: musicVol,
-        sfxVolume: sfxVol,
-        customMusicBuffer: useCustomBuf,
-      });
-
-      const renderScenesPayload: AutoRenderScene[] = validScenes.map((sc, idx) => {
-        const tm = mixed.timeline[idx];
-        const chosen = sc.candidates[sc.selectedCandidateIdx];
-        const secondaryCand =
-          sc.candidates.length > 1
-            ? sc.candidates[(sc.selectedCandidateIdx + 1) % sc.candidates.length]
-            : null;
-        return {
-          id: sc.id,
-          sceneTitle: sc.sceneTitle,
-          calloutText: sc.calloutText,
-          narrationText: sc.narrationText,
-          startSec: tm.startSec,
-          endSec: tm.endSec,
-          speechStartSec: tm.speechStartSec,
-          speechEndSec: tm.speechEndSec,
-          transition: sc.transition,
-          motion: sc.motion,
-          imageSourceUrl: chosen?.proxyMediaUrl || undefined,
-          secondaryImageSourceUrl: secondaryCand?.proxyMediaUrl || undefined,
-          visualAltHint: chosen?.altText || sc.visualAltHint,
-        };
-      });
-
-      lastSubtitleSegments = renderScenesPayload.map((s) => ({
-        text: s.narrationText,
-        startSec: s.speechStartSec,
-        endSec: s.speechEndSec,
-      }));
-
-      let lastMilestone = -1;
-      const rendered = await renderAutomatedDocumentaryVideo({
-        title: ytTitleInput?.value.trim() || 'Voice Studio Documentary',
-        aspect,
-        scenes: renderScenesPayload,
-        audioBuffer: mixed.buffer,
-        showCaptions: showCaptionsChk ? showCaptionsChk.checked : true,
-        showLowerThirds: showLowerThirdsChk ? showLowerThirdsChk.checked : true,
-        signal,
-        onProgress: (pct, label) => {
-          const totalPct = 55 + Math.round(pct * 0.45);
-          if (renderProgress) renderProgress.value = totalPct;
-          const bucket = Math.floor(pct / 25);
-          if (bucket !== lastMilestone) {
-            lastMilestone = bucket;
-            announceMilestone(label);
-          }
-        },
-      });
-
-      lastVideoBlob = rendered.blob;
-      lastVideoExt = rendered.ext;
-      lastAudioBlob = mixed.wavBlob;
-
-      activeVideoUrl = URL.createObjectURL(rendered.blob);
-      activeAudioUrl = URL.createObjectURL(mixed.wavBlob);
-
-      if (previewVideo) previewVideo.src = activeVideoUrl;
-      if (previewAudio) previewAudio.src = activeAudioUrl;
-
-      // Append timeline chapters & copyright credits into YouTube description box
-      if (ytDescTextarea) {
-        const baseDesc = ytDescTextarea.value.split('\n\n--- Chapters & Credits ---')[0].trim();
-        const chaptersLines = renderScenesPayload.map((sc, idx) => {
-          const m = Math.floor(sc.startSec / 60);
-          const sec = Math.floor(sc.startSec % 60);
-          const stamp = `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
-          return `${stamp} ${idx + 1}. ${sc.sceneTitle}`;
-        });
-        const creditsLines = validScenes
-          .map((sc, idx) => {
-            const c = sc.candidates[sc.selectedCandidateIdx];
-            return c
-              ? `Scene ${idx + 1}: "${c.title}" by ${c.author} (${c.license}) via ${c.source} - ${c.sourceUrl}`
-              : '';
-          })
-          .filter(Boolean);
-        if (selectedStockAudio) {
-          creditsLines.push(
-            `Music: "${selectedStockAudio.title}" by ${selectedStockAudio.author} (${selectedStockAudio.license}) - ${selectedStockAudio.sourceUrl}`
-          );
-        } else if (effectiveMood !== 'none') {
-          creditsLines.push('Music & SFX: Original royalty-free procedural soundtrack generated in Voice Studio');
-        }
-        ytDescTextarea.value = [
-          baseDesc,
-          '--- Chapters & Credits ---',
-          'Chapters:',
-          ...chaptersLines,
-          '',
-          'Visual & Audio Credits:',
-          ...creditsLines,
-        ]
-          .filter(Boolean)
-          .join('\n');
-      }
-
-      if (outputCard) {
-        outputCard.hidden = false;
-        outputCard.scrollIntoView({ block: 'nearest' });
-      }
-      announceMilestone(
-        `Complete! Rendered ${Math.round(mixed.totalDurationSec)}s ${rendered.ext.toUpperCase()} documentary (${rendered.engine === 'webcodecs-mp4' ? 'Fast WebCodecs MP4' : 'Browser Recorder'}). Ready to download and upload to YouTube.`
-      );
+      await renderScenesToVideoPipeline(signal);
     } catch (err) {
       if (renderErr) renderErr.textContent = err instanceof Error ? err.message : 'Video rendering failed.';
     } finally {
       activeRenderAbort = null;
-      if (buildVideoBtn) buildVideoBtn.disabled = false;
-      if (cancelVideoBtn) cancelVideoBtn.hidden = true;
+      setBusyState(false);
       if (renderProgress) renderProgress.hidden = true;
     }
   });

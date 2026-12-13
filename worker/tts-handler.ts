@@ -1615,8 +1615,8 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
     }
 
     const charCount = [...text].length;
-    if (charCount > 3200) {
-      return json({ error: 'Single request chunk exceeds maximum 3,200 characters.' }, 400);
+    if (charCount > 4500) {
+      return json({ error: 'Single request chunk exceeds maximum 4,500 characters.' }, 400);
     }
 
     if (!acquireUserConcurrencySlot(userOrErr.uid, 2)) {

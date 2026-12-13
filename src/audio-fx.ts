@@ -526,3 +526,178 @@ export async function mixAutomationAudio(opts: {
     timeline,
   };
 }
+
+function computeSceneSpeechWeight(text: string): number {
+  const clean = text.trim();
+  if (!clean) return 10;
+  const spokenMatches = clean.match(/[\p{L}\p{N}]/gu);
+  const spokenCount = spokenMatches ? spokenMatches.length : clean.length;
+  const stopMatches = clean.match(/[.!?۔؟\n]/g);
+  const stopBonus = stopMatches ? stopMatches.length * 6 : 0;
+  return Math.max(10, spokenCount + stopBonus);
+}
+
+function applyBoundaryMicroFade(pcmSlice: Uint8Array, sampleRate: number, fadeLeft: boolean, fadeRight: boolean): Uint8Array {
+  const out = pcmSlice.slice();
+  const sampleCount = out.byteLength >> 1;
+  if (sampleCount < 32) return out;
+  const dv = new DataView(out.buffer, out.byteOffset, sampleCount * 2);
+  const fadeSamples = Math.min(Math.floor(sampleRate * 0.012), sampleCount >> 2);
+  for (let i = 0; i < fadeSamples; i++) {
+    const g = 0.5 * (1 - Math.cos((Math.PI * i) / Math.max(1, fadeSamples)));
+    if (fadeLeft) {
+      dv.setInt16(i * 2, Math.round(dv.getInt16(i * 2, true) * g), true);
+    }
+    if (fadeRight) {
+      const rightIdx = sampleCount - 1 - i;
+      dv.setInt16(rightIdx * 2, Math.round(dv.getInt16(rightIdx * 2, true) * g), true);
+    }
+  }
+  return out;
+}
+
+/**
+ * Splits a single multi-scene PCM audio recording into per-scene PCM slices by anchoring
+ * on natural inter-paragraph silence pauses near each scene's character-weighted timestamp.
+ */
+export function splitSinglePcmIntoScenes(
+  pcmBytes: Uint8Array,
+  sampleRate: number,
+  sceneTexts: string[]
+): Uint8Array[] {
+  const count = sceneTexts.length;
+  if (count <= 0) return [];
+  const alignedLen = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
+  if (count === 1) return [pcmBytes.subarray(0, alignedLen)];
+
+  const totalSamples = alignedLen >> 1;
+  const weights = sceneTexts.map(computeSceneSpeechWeight);
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || count * 10;
+
+  // Fallback for very brief audio clips
+  if (totalSamples < Math.max(200, Math.floor(sampleRate * 0.45))) {
+    const slices: Uint8Array[] = [];
+    let prevSample = 0;
+    let acc = 0;
+    for (let i = 0; i < count; i++) {
+      acc += weights[i];
+      const endSample =
+        i === count - 1
+          ? totalSamples
+          : Math.min(totalSamples, Math.max(prevSample + 1, Math.round((acc / totalWeight) * totalSamples)));
+      slices.push(pcmBytes.subarray(prevSample * 2, endSample * 2));
+      prevSample = endSample;
+    }
+    return slices;
+  }
+
+  const dv = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, alignedLen);
+  const hopSamples = Math.max(80, Math.round(sampleRate * 0.01)); // 10ms hop
+  const winSamples = hopSamples * 2; // 20ms window
+  const frameCount = Math.max(1, Math.floor((totalSamples - hopSamples) / hopSamples));
+  const frameRms = new Float32Array(frameCount);
+
+  for (let f = 0; f < frameCount; f++) {
+    const start = f * hopSamples;
+    const end = Math.min(totalSamples, start + winSamples);
+    let sumSq = 0;
+    for (let s = start; s < end; s++) {
+      const v = dv.getInt16(s * 2, true);
+      sumSq += v * v;
+    }
+    frameRms[f] = Math.sqrt(sumSq / Math.max(1, end - start));
+  }
+
+  const sortedRms = Array.from(frameRms).sort((a, b) => a - b);
+  const p65 = sortedRms[Math.floor(sortedRms.length * 0.65)] || 1200;
+  const silenceThresh = Math.max(85, Math.min(900, p65 * 0.1));
+
+  // Precompute run length of contiguous quiet frames around each frame to prefer wide paragraph pauses
+  const isQuiet = frameRms.map((r) => (r <= silenceThresh ? 1 : 0));
+  const quietRun = new Uint16Array(frameCount);
+  let i = 0;
+  while (i < frameCount) {
+    if (!isQuiet[i]) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < frameCount && isQuiet[j]) j++;
+    const runLen = j - i;
+    for (let k = i; k < j; k++) quietRun[k] = runLen;
+    i = j;
+  }
+
+  const minSceneSamples = Math.max(Math.floor(sampleRate * 0.35), Math.floor(totalSamples / (count * 4.5)));
+  const cutSamples: number[] = [0];
+  let cumWeight = 0;
+  let prevCutSample = 0;
+
+  for (let sIdx = 0; sIdx < count - 1; sIdx++) {
+    cumWeight += weights[sIdx];
+    const remainingScenes = count - 1 - sIdx;
+    const targetSample = Math.round((cumWeight / totalWeight) * totalSamples);
+    const estSceneSamples = Math.round((weights[sIdx] / totalWeight) * totalSamples);
+    const estNextSamples = Math.round((weights[sIdx + 1] / totalWeight) * totalSamples);
+    const searchRadius = Math.max(
+      Math.floor(sampleRate * 1.15),
+      Math.round(Math.min(estSceneSamples, estNextSamples) * 0.38)
+    );
+
+    const minAllowedSample = Math.min(totalSamples - remainingScenes * 16, prevCutSample + minSceneSamples);
+    const maxAllowedSample = Math.max(minAllowedSample, totalSamples - remainingScenes * minSceneSamples);
+
+    const lowSample = Math.max(minAllowedSample, targetSample - searchRadius);
+    const highSample = Math.min(maxAllowedSample, targetSample + searchRadius);
+
+    const lowFrame = Math.max(1, Math.min(frameCount - 2, Math.floor(lowSample / hopSamples)));
+    const highFrame = Math.max(lowFrame, Math.min(frameCount - 2, Math.ceil(highSample / hopSamples)));
+    const targetFrame = targetSample / hopSamples;
+    const spanFrames = Math.max(1, (highFrame - lowFrame) * 0.5);
+
+    // Track quiet runs to prefer selecting the center frame of the best silence pause
+    let bestFrame = Math.round(Math.max(lowFrame, Math.min(highFrame, targetFrame)));
+    let bestScore = -Infinity;
+
+    for (let f = lowFrame; f <= highFrame; f++) {
+      const distPenalty = Math.abs(f - targetFrame) / spanFrames;
+      const rmsNorm = frameRms[f] / Math.max(1, p65);
+      const silenceBonus = isQuiet[f] ? 3.5 + Math.min(5.0, quietRun[f] * 0.14) : 0;
+
+      // Center preference within a quiet run so cut sits cleanly between phrases
+      let centerBonus = 0;
+      if (isQuiet[f] && quietRun[f] >= 3) {
+        let left = f;
+        while (left > 0 && isQuiet[left - 1]) left--;
+        let right = f;
+        while (right < frameCount - 1 && isQuiet[right + 1]) right++;
+        const mid = (left + right) / 2;
+        centerBonus = 1.0 - Math.min(1.0, Math.abs(f - mid) / Math.max(1, (right - left) / 2));
+      }
+
+      const score = silenceBonus + centerBonus - distPenalty * 1.15 - rmsNorm * 2.2;
+      if (score > bestScore) {
+        bestScore = score;
+        bestFrame = f;
+      }
+    }
+
+    const cutSample = Math.max(
+      minAllowedSample,
+      Math.min(maxAllowedSample, bestFrame * hopSamples + (hopSamples >> 1))
+    );
+    cutSamples.push(cutSample);
+    prevCutSample = cutSample;
+  }
+
+  cutSamples.push(totalSamples);
+
+  const slices: Uint8Array[] = [];
+  for (let sIdx = 0; sIdx < count; sIdx++) {
+    const startByte = cutSamples[sIdx] * 2;
+    const endByte = cutSamples[sIdx + 1] * 2;
+    const rawSlice = pcmBytes.subarray(startByte, endByte);
+    slices.push(applyBoundaryMicroFade(rawSlice, sampleRate, sIdx > 0, sIdx < count - 1));
+  }
+  return slices;
+}
