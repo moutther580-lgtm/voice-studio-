@@ -124,7 +124,7 @@ service cloud.firestore {
 
     function isValidServerConfig(data, configId) {
       return data.keys().hasAll(['id', 'geminiApiKey', 'dailyFreeCharLimit', 'globalDailyFreeChars', 'maintenanceMode', 'siteNotice', 'allowPdfStudio', 'allowPodcastStudio', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'geminiApiKey', 'dailyFreeCharLimit', 'globalDailyFreeChars', 'maintenanceMode', 'siteNotice', 'allowPdfStudio', 'allowPodcastStudio', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'geminiApiKey', 'dailyFreeCharLimit', 'globalDailyFreeChars', 'maintenanceMode', 'siteNotice', 'allowPdfStudio', 'allowPodcastStudio', 'allowVideoAutomation', 'dailyFreeAutoVideos', 'maxAutoScenes', 'pixabayApiKey', 'pexelsApiKey', 'freesoundApiKey', 'updatedBy', 'updatedAt'])
         && data.id is string && data.id == configId && isValidId(data.id)
         && data.geminiApiKey is string && data.geminiApiKey.size() <= 256
         && data.dailyFreeCharLimit is int && data.dailyFreeCharLimit >= 0 && data.dailyFreeCharLimit <= 1000000
@@ -133,6 +133,12 @@ service cloud.firestore {
         && data.siteNotice is string && data.siteNotice.size() <= 400
         && data.allowPdfStudio is bool
         && data.allowPodcastStudio is bool
+        && (!data.keys().hasAny(['allowVideoAutomation']) || data.allowVideoAutomation is bool)
+        && (!data.keys().hasAny(['dailyFreeAutoVideos']) || (data.dailyFreeAutoVideos is int && data.dailyFreeAutoVideos >= 0 && data.dailyFreeAutoVideos <= 1000))
+        && (!data.keys().hasAny(['maxAutoScenes']) || (data.maxAutoScenes is int && data.maxAutoScenes >= 3 && data.maxAutoScenes <= 20))
+        && (!data.keys().hasAny(['pixabayApiKey']) || (data.pixabayApiKey is string && data.pixabayApiKey.size() <= 256))
+        && (!data.keys().hasAny(['pexelsApiKey']) || (data.pexelsApiKey is string && data.pexelsApiKey.size() <= 256))
+        && (!data.keys().hasAny(['freesoundApiKey']) || (data.freesoundApiKey is string && data.freesoundApiKey.size() <= 256))
         && data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 254
         && data.updatedAt is timestamp;
     }

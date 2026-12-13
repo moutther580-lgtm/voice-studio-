@@ -81,19 +81,16 @@ export const CONVERTER_WORKSPACE_HTML = `
 
       <p id="dialogueHint" class="hint" hidden>Prefix lines with <strong>Host:</strong> / <strong>Guest:</strong> or <strong>A:</strong> / <strong>B:</strong> to switch speakers automatically.</p>
 
-      <label for="stylePreset">Quick speaking style preset</label>
+      <div id="styleComboboxMount"></div>
+
+      <label for="stylePreset">Quick speaking style preset (all 39 styles)</label>
       <select id="stylePreset">
-        <option value="">Standard natural delivery (no style override)</option>
-        <option value="slowly, clearly, and calmly">Slow, clear &amp; calm narrator</option>
-        <option value="warm, expressive audiobook storyteller">Warm audiobook storyteller</option>
-        <option value="clear, crisp news anchor">Clear, crisp news anchor</option>
-        <option value="measured, calm documentary narrator">Measured documentary narrator</option>
-        <option value="__custom__">Custom instruction (type in box below)</option>
+        <option value="">Natural (no style override)</option>
       </select>
 
       <label for="style">Custom speaking style / tone (optional — guides delivery, never spoken aloud)</label>
       <input id="style" placeholder="For example: slowly, clearly, and calmly" aria-describedby="styleHint">
-      <p id="styleHint" class="hint">Pick a quick preset above or type custom delivery notes here. Leave blank for standard natural delivery.</p>
+      <p id="styleHint" class="hint">Search any of the 39 styles above, use the dropdown, or type custom delivery notes here. Leave blank for standard natural delivery.</p>
 
       <details class="panel" id="advancedSettingsPanel">
         <summary id="advancedSummary">Audio format &amp; advanced settings (MP3 64 kbps)</summary>
@@ -362,6 +359,17 @@ export const ADMIN_PANEL_HTML = `
       </div>
     </div>
 
+    <div class="row">
+      <div>
+        <label for="adminCfgAutoVideos">Daily Free Automated Videos per User (/automation)</label>
+        <input id="adminCfgAutoVideos" type="number" min="0" max="1000" value="3">
+      </div>
+      <div>
+        <label for="adminCfgMaxScenes">Max Documentary Scenes per Video</label>
+        <input id="adminCfgMaxScenes" type="number" min="3" max="20" value="8">
+      </div>
+    </div>
+
     <label for="adminCfgNotice">Public Site Announcement / Maintenance Notice</label>
     <input id="adminCfgNotice" type="text" maxlength="400" placeholder="Optional banner shown at the top of the app">
 
@@ -377,6 +385,29 @@ export const ADMIN_PANEL_HTML = `
       <input id="adminCfgPodcastStudio" type="checkbox" checked>
       <span>Enable Podcast &amp; Translator Studio proxy for users</span>
     </label>
+    <label class="inline-check">
+      <input id="adminCfgAutoVideo" type="checkbox" checked>
+      <span>Enable Video Automation Studio (/automation) for users</span>
+    </label>
+
+    <details class="panel" id="adminStockKeysPanel">
+      <summary>Optional Copyright-Free Stock Media Keys (Wikimedia, NASA &amp; Openverse already work without keys)</summary>
+      <p class="hint" id="adminMaskedStockKeysInfo">Pixabay: Checking… · Pexels: Checking… · Freesound: Checking…</p>
+      <div class="row">
+        <div>
+          <label for="adminCfgPixabayKey">Pixabay API Key (optional — leave blank to keep current)</label>
+          <input id="adminCfgPixabayKey" type="password" autocomplete="off" spellcheck="false" placeholder="Optional Pixabay key">
+        </div>
+        <div>
+          <label for="adminCfgPexelsKey">Pexels API Key (optional — leave blank to keep current)</label>
+          <input id="adminCfgPexelsKey" type="password" autocomplete="off" spellcheck="false" placeholder="Optional Pexels key">
+        </div>
+        <div>
+          <label for="adminCfgFreesoundKey">Freesound API Key (optional CC0 SFX/Audio)</label>
+          <input id="adminCfgFreesoundKey" type="password" autocomplete="off" spellcheck="false" placeholder="Optional Freesound key">
+        </div>
+      </div>
+    </details>
 
     <div class="btn-group">
       <button id="adminSaveServerBtn" type="button">Save &amp; Push API Key to Server</button>

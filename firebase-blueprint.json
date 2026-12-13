@@ -248,6 +248,27 @@
         "allowPodcastStudio": {
           "type": "boolean"
         },
+        "allowVideoAutomation": {
+          "type": "boolean"
+        },
+        "dailyFreeAutoVideos": {
+          "type": "integer"
+        },
+        "maxAutoScenes": {
+          "type": "integer"
+        },
+        "pixabayApiKey": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "pexelsApiKey": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "freesoundApiKey": {
+          "type": "string",
+          "maxLength": 256
+        },
         "updatedBy": {
           "type": "string",
           "format": "email",

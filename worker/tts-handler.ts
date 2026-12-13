@@ -2,10 +2,12 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import {
   addFirestoreLiveUsedSeconds,
   creditReferralBonus,
+  getFirestoreAutoUsedVideos,
   getFirestoreGlobalUsed,
   getFirestoreLiveUsedSeconds,
   getFirestoreServerConfig,
   getFirestoreWallet,
+  incrementFirestoreAutoUsedVideos,
   recordFirestoreLedgerEntry,
   refundFirestoreQuota,
   reserveFirestoreQuota,
@@ -14,6 +16,7 @@ import {
   type ServiceAccountCreds,
   type WalletSnapshot,
 } from './firestore-admin.js';
+import { proxyAllowlistedMedia, searchCopyrightFreeStock } from './stock-media.js';
 
 export const DAILY_LIVE_FREE_SECONDS = 600;
 const GLOBAL_DAILY_LIVE_SECONDS = 120_000;
@@ -41,9 +44,13 @@ export interface WorkerEnv {
   GOOGLE_API_KEY?: string;
   GEMINI_KEY?: string;
   DAILY_FREE_CHAR_LIMIT?: string;
+  DAILY_FREE_AUTO_VIDEOS?: string;
   DAILY_LIVE_FREE_SECONDS?: string;
   GLOBAL_DAILY_FREE_CHARS?: string;
   FIREBASE_SERVICE_ACCOUNT_JSON?: string;
+  PIXABAY_API_KEY?: string;
+  PEXELS_API_KEY?: string;
+  FREESOUND_API_KEY?: string;
   VERCEL_API_TOKEN?: string;
   VERCEL_PROJECT_ID?: string;
   VERCEL_TEAM_ID?: string;
@@ -366,6 +373,7 @@ interface EffectiveRuntimeState {
 
 async function loadEffectiveRuntime(env: WorkerEnv, forceRefresh = false): Promise<EffectiveRuntimeState> {
   const envDailyLimit = parseIntEnv(env.DAILY_FREE_CHAR_LIMIT, 3000);
+  const envDailyAutoVideos = parseIntEnv(env.DAILY_FREE_AUTO_VIDEOS, 3);
   const envGlobalCap = parseIntEnv(env.GLOBAL_DAILY_FREE_CHARS, 100000);
   const envApiKey = resolveEnvGeminiKey(env);
   const creds = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT_JSON);
@@ -381,6 +389,12 @@ async function loadEffectiveRuntime(env: WorkerEnv, forceRefresh = false): Promi
     siteNotice: '',
     allowPdfStudio: true,
     allowPodcastStudio: true,
+    allowVideoAutomation: true,
+    dailyFreeAutoVideos: envDailyAutoVideos,
+    maxAutoScenes: 8,
+    pixabayApiKey: '',
+    pexelsApiKey: '',
+    freesoundApiKey: '',
     updatedBy: '',
   };
 
@@ -409,6 +423,9 @@ async function loadEffectiveRuntime(env: WorkerEnv, forceRefresh = false): Promi
         ...defaultRuntime,
         ...loaded,
         geminiApiKey: cleanApiKeyCandidate(loaded.geminiApiKey),
+        pixabayApiKey: strField(loaded.pixabayApiKey).trim(),
+        pexelsApiKey: strField(loaded.pexelsApiKey).trim(),
+        freesoundApiKey: strField(loaded.freesoundApiKey).trim(),
       };
       cachedRuntimeConfig = runtime;
       cachedRuntimeFetchedAt = Date.now();
@@ -952,10 +969,13 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       backendConfigured: Boolean(apiKey),
       dailyLimit: eff.runtime.dailyFreeCharLimit,
       dailyLiveFreeSeconds: parseIntEnv(env.DAILY_LIVE_FREE_SECONDS, DAILY_LIVE_FREE_SECONDS),
+      dailyFreeAutoVideos: eff.runtime.dailyFreeAutoVideos,
+      maxAutoScenes: eff.runtime.maxAutoScenes,
       maintenanceMode: eff.runtime.maintenanceMode,
       siteNotice: eff.runtime.siteNotice,
       allowPdfStudio: eff.runtime.allowPdfStudio,
       allowPodcastStudio: eff.runtime.allowPodcastStudio,
+      allowVideoAutomation: eff.runtime.allowVideoAutomation,
     });
   }
 
@@ -972,6 +992,58 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       backendConfigured: Boolean(apiKey),
       maintenanceMode: eff.runtime.maintenanceMode,
     });
+  }
+
+  if (url.pathname === '/api/automation-quota' && request.method === 'GET') {
+    const userOrErr = await verifyFirebaseUser(request);
+    if (userOrErr instanceof Response) return userOrErr;
+    const allowed = await checkRateLimit(kv, `autoq:${userOrErr.uid}`, 40, 60);
+    if (!allowed) {
+      return json({ error: 'Too many quota checks. Please wait a moment.' }, 429);
+    }
+    const snap = await getAutoQuotaSnapshot(userOrErr.uid, env, eff);
+    return json({
+      ...snap,
+      backendConfigured: Boolean(apiKey),
+      maintenanceMode: eff.runtime.maintenanceMode,
+    });
+  }
+
+  if (url.pathname === '/api/stock-search' && request.method === 'GET') {
+    const userOrErr = await verifyFirebaseUser(request);
+    if (userOrErr instanceof Response) return userOrErr;
+    const allowed = await checkRateLimit(kv, `stock:${userOrErr.uid}`, 45, 60);
+    if (!allowed) {
+      return json({ error: 'Too many media search requests. Please wait a few seconds.' }, 429);
+    }
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 140);
+    const rawType = (url.searchParams.get('type') || 'image').toLowerCase();
+    const mediaType = rawType === 'audio' ? 'audio' : 'image';
+    if (q.length < 2) {
+      return json({ error: 'Enter at least 2 characters to search free stock media.' }, 400);
+    }
+    const result = await searchCopyrightFreeStock({
+      query: q,
+      mediaType,
+      keys: {
+        pixabayApiKey: eff.runtime.pixabayApiKey || strField(env.PIXABAY_API_KEY).trim(),
+        pexelsApiKey: eff.runtime.pexelsApiKey || strField(env.PEXELS_API_KEY).trim(),
+        freesoundApiKey: eff.runtime.freesoundApiKey || strField(env.FREESOUND_API_KEY).trim(),
+      },
+    });
+    return json({ ok: true, ...result });
+  }
+
+  if (url.pathname === '/api/media-proxy' && request.method === 'GET') {
+    const ipOk = await checkRateLimit(kv, `mproxy:${clientIp}`, 120, 60);
+    if (!ipOk) {
+      return json({ error: 'Too many media proxy requests. Please wait.' }, 429);
+    }
+    const targetUrl = url.searchParams.get('url') || '';
+    if (!targetUrl) {
+      return json({ error: 'Missing media url parameter.' }, 400);
+    }
+    return proxyAllowlistedMedia(targetUrl);
   }
 
   if (url.pathname === '/api/admin-config') {
@@ -991,12 +1063,18 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         keySource: fresh.keySource,
         adminKeyMasked: maskSecretKey(fresh.runtime.geminiApiKey),
         envKeyMasked: maskSecretKey(fresh.envApiKey),
+        pixabayKeyMasked: maskSecretKey(fresh.runtime.pixabayApiKey || strField(env.PIXABAY_API_KEY)),
+        pexelsKeyMasked: maskSecretKey(fresh.runtime.pexelsApiKey || strField(env.PEXELS_API_KEY)),
+        freesoundKeyMasked: maskSecretKey(fresh.runtime.freesoundApiKey || strField(env.FREESOUND_API_KEY)),
         dailyFreeCharLimit: fresh.runtime.dailyFreeCharLimit,
         globalDailyFreeChars: fresh.runtime.globalDailyFreeChars,
         maintenanceMode: fresh.runtime.maintenanceMode,
         siteNotice: fresh.runtime.siteNotice,
         allowPdfStudio: fresh.runtime.allowPdfStudio,
         allowPodcastStudio: fresh.runtime.allowPodcastStudio,
+        allowVideoAutomation: fresh.runtime.allowVideoAutomation,
+        dailyFreeAutoVideos: fresh.runtime.dailyFreeAutoVideos,
+        maxAutoScenes: fresh.runtime.maxAutoScenes,
         serviceAccountConfigured: fresh.serviceAccountConfigured,
         kvConfigured: fresh.kvConfigured,
         vercelEnvConfigured: fresh.vercelEnvConfigured,
@@ -1016,6 +1094,12 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         siteNotice?: unknown;
         allowPdfStudio?: unknown;
         allowPodcastStudio?: unknown;
+        allowVideoAutomation?: unknown;
+        dailyFreeAutoVideos?: unknown;
+        maxAutoScenes?: unknown;
+        pixabayApiKey?: unknown;
+        pexelsApiKey?: unknown;
+        freesoundApiKey?: unknown;
         vercelToken?: unknown;
         vercelProject?: unknown;
         vercelTeamId?: unknown;
@@ -1300,6 +1384,28 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           if (cleaned) nextKey = cleaned;
         }
 
+        const nextPixabay =
+          typeof body.pixabayApiKey === 'string' && body.pixabayApiKey !== '__KEEP__'
+            ? body.pixabayApiKey.trim().slice(0, 256)
+            : current.runtime.pixabayApiKey || '';
+        const nextPexels =
+          typeof body.pexelsApiKey === 'string' && body.pexelsApiKey !== '__KEEP__'
+            ? body.pexelsApiKey.trim().slice(0, 256)
+            : current.runtime.pexelsApiKey || '';
+        const nextFreesound =
+          typeof body.freesoundApiKey === 'string' && body.freesoundApiKey !== '__KEEP__'
+            ? body.freesoundApiKey.trim().slice(0, 256)
+            : current.runtime.freesoundApiKey || '';
+
+        const parsedAutoVideos = Number(body.dailyFreeAutoVideos);
+        const nextDailyFreeAutoVideos = Number.isFinite(parsedAutoVideos)
+          ? Math.max(0, Math.min(1000, Math.trunc(parsedAutoVideos)))
+          : current.runtime.dailyFreeAutoVideos;
+        const parsedMaxScenes = Number(body.maxAutoScenes);
+        const nextMaxAutoScenes = Number.isFinite(parsedMaxScenes)
+          ? Math.max(3, Math.min(20, Math.trunc(parsedMaxScenes)))
+          : current.runtime.maxAutoScenes;
+
         const nextConfig: ServerRuntimeConfig = {
           id: 'runtime',
           geminiApiKey: nextKey,
@@ -1316,6 +1422,15 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           allowPdfStudio: body.allowPdfStudio !== undefined ? Boolean(body.allowPdfStudio) : current.runtime.allowPdfStudio,
           allowPodcastStudio:
             body.allowPodcastStudio !== undefined ? Boolean(body.allowPodcastStudio) : current.runtime.allowPodcastStudio,
+          allowVideoAutomation:
+            body.allowVideoAutomation !== undefined
+              ? Boolean(body.allowVideoAutomation)
+              : current.runtime.allowVideoAutomation,
+          dailyFreeAutoVideos: nextDailyFreeAutoVideos,
+          maxAutoScenes: nextMaxAutoScenes,
+          pixabayApiKey: nextPixabay,
+          pexelsApiKey: nextPexels,
+          freesoundApiKey: nextFreesound,
           updatedBy: adminOrErr.email,
           updatedAt: new Date().toISOString(),
         };
@@ -1391,12 +1506,18 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           keySource: after.keySource,
           adminKeyMasked: maskSecretKey(nextConfig.geminiApiKey),
           envKeyMasked: maskSecretKey(after.envApiKey),
+          pixabayKeyMasked: maskSecretKey(nextConfig.pixabayApiKey || strField(env.PIXABAY_API_KEY)),
+          pexelsKeyMasked: maskSecretKey(nextConfig.pexelsApiKey || strField(env.PEXELS_API_KEY)),
+          freesoundKeyMasked: maskSecretKey(nextConfig.freesoundApiKey || strField(env.FREESOUND_API_KEY)),
           dailyFreeCharLimit: nextConfig.dailyFreeCharLimit,
           globalDailyFreeChars: nextConfig.globalDailyFreeChars,
           maintenanceMode: nextConfig.maintenanceMode,
           siteNotice: nextConfig.siteNotice,
           allowPdfStudio: nextConfig.allowPdfStudio,
           allowPodcastStudio: nextConfig.allowPodcastStudio,
+          allowVideoAutomation: nextConfig.allowVideoAutomation,
+          dailyFreeAutoVideos: nextConfig.dailyFreeAutoVideos,
+          maxAutoScenes: nextConfig.maxAutoScenes,
         });
       }
 
@@ -1911,6 +2032,197 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
     }
   }
 
+  if (url.pathname === '/api/automation-plan' && request.method === 'POST') {
+    const userOrErr = await verifyFirebaseUser(request);
+    if (userOrErr instanceof Response) return userOrErr;
+
+    if (eff.runtime.maintenanceMode && userOrErr.uid !== PRIMARY_ADMIN_UID) {
+      return json(
+        {
+          error:
+            eff.runtime.siteNotice ||
+            'Shared AI video planning is temporarily paused for maintenance. Turn on Own Gemini API Key to plan locally.',
+          code: 'MAINTENANCE_MODE',
+        },
+        503
+      );
+    }
+
+    if (userOrErr.uid !== PRIMARY_ADMIN_UID && !eff.runtime.allowVideoAutomation) {
+      return json(
+        {
+          error: 'Video Automation Studio is currently paused by the administrator.',
+          code: 'FEATURE_DISABLED',
+        },
+        403
+      );
+    }
+
+    if (!apiKey) {
+      return json(
+        {
+          error:
+            'Shared AI storyboard generator is not configured on this server yet. Paste your own free Gemini API key in Unlimited Mode.',
+          code: 'BACKEND_KEY_MISSING',
+        },
+        503
+      );
+    }
+
+    const [userRateOk, ipRateOk] = await Promise.all([
+      checkRateLimit(kv, `autoplan:u:${userOrErr.uid}`, 10, 60),
+      checkRateLimit(kv, `autoplan:ip:${clientIp}`, 20, 60),
+    ]);
+    if (!userRateOk || !ipRateOk) {
+      return json({ error: 'Too many storyboard requests. Please wait a minute and try again.' }, 429);
+    }
+
+    const parsedBody = await readJsonBody<{
+      mode?: unknown;
+      topic?: unknown;
+      scriptText?: unknown;
+      targetLang?: unknown;
+      sceneCount?: unknown;
+      speakingStyle?: unknown;
+    }>(request, 65_536);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.data;
+
+    const autoSnap = await getAutoQuotaSnapshot(userOrErr.uid, env, eff);
+    if (userOrErr.uid !== PRIMARY_ADMIN_UID && autoSnap.remainingVideos <= 0) {
+      return json(
+        {
+          error: `Daily free automated video limit (${autoSnap.limitVideos}/day) reached. Use your own free Gemini API key in Unlimited Mode or try again tomorrow.`,
+          code: 'AUTO_QUOTA_EXCEEDED',
+          autoQuota: autoSnap,
+        },
+        429
+      );
+    }
+
+    const mode = strField(body.mode) === 'script' ? 'script' : 'topic';
+    const topic = strField(body.topic).trim().slice(0, 2000);
+    const scriptText = strField(body.scriptText).trim().slice(0, 12000);
+    const targetLang = strField(body.targetLang || 'Auto').trim().slice(0, 40) || 'Auto';
+    const styleHint = strField(body.speakingStyle || 'Documentary').trim().slice(0, 80);
+    const maxAllowed = Math.max(3, Math.min(20, eff.runtime.maxAutoScenes || 8));
+    const requestedScenes = Math.max(3, Math.min(maxAllowed, Number(body.sceneCount) || 6));
+
+    if (mode === 'topic' && topic.length < 3) {
+      return json({ error: 'Enter a documentary topic or question (at least 3 characters).' }, 400);
+    }
+    if (mode === 'script' && scriptText.length < 20) {
+      return json({ error: 'Paste at least 20 characters of script text to build scenes.' }, 400);
+    }
+
+    if (!acquireUserConcurrencySlot(userOrErr.uid, 2)) {
+      return json({ error: 'Please wait for your current storyboard request to complete.' }, 429);
+    }
+
+    try {
+      const sys = [
+        'You are a world-class YouTube documentary director, scriptwriter, and visual editor (on the level of top global documentary channels).',
+        'CRITICAL RULE — STRICT TOPIC FIDELITY: Stay 100% faithful to the user\'s exact topic, premise, script, facts, and angle. Never drift off-topic, never invent unrelated stories, and never pad with generic fluff.',
+        'Create original, authentic, engaging educational/documentary video storyboards compliant with YouTube monetization policies (genuine commentary, rich pacing, clear narrative progression).',
+        'For every scene, return:',
+        '- sceneTitle: short crisp chapter/lower-third title (3-7 words)',
+        '- calloutText: 2 to 6 razor-sharp words highlighting the key stat, year, name, or takeaway from that scene (displayed as a visual callout card; keep short & impactful in the same language as narration).',
+        '- narrationText: clean, natural spoken narration with ZERO markdown (*, #, backticks), ZERO URLs, and ZERO stage directions.',
+        '- visualQuery: 2 to 5 concrete English visual search keywords for Wikimedia/NASA/Openverse stock photo libraries (e.g. "solar eclipse telescope space", "ancient library manuscript"). Always keep visualQuery in clear English even if narration is in Urdu.',
+        '- visualAltHint: descriptive 1-sentence alt-text hint so blind creators know what visual represents the scene.',
+        '- transition: one of "crossfade", "slide-left", "slide-right", "zoom-reveal", "dip-black"',
+        '- motion: one of "zoom-in", "zoom-out", "pan-left", "pan-right"',
+        '- sfxCue: one of "whoosh", "chime", "impact", "riser", "none"',
+      ].join('\n');
+
+      const langRule =
+        targetLang === 'Auto'
+          ? 'Match the language of the input strictly (Urdu Nastaliq script for Urdu input, English for English input).'
+          : `Write scene narrationText, sceneTitle, calloutText, videoTitle, and youtubeDescription in ${targetLang}. Keep visualQuery strictly in English.`;
+
+      const prompt =
+        mode === 'script'
+          ? `Split and structure ONLY this user script into ${requestedScenes} fast-paced documentary scenes while preserving the user's exact facts, arguments, and voice. Do NOT add unrelated topics. Style: ${styleHint}. ${langRule}\n\nScript:\n${scriptText}`
+          : `Write an absorbing, deeply factual ${requestedScenes}-scene documentary script strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nOpen Scene 1 with a gripping hook directly about the topic, keep each scene tight (35-65 words) with clear visual momentum and zero filler.`;
+
+      const schema = {
+        type: 'OBJECT',
+        properties: {
+          videoTitle: { type: 'STRING' },
+          youtubeDescription: { type: 'STRING' },
+          suggestedStyle: { type: 'STRING' },
+          suggestedMusicMood: { type: 'STRING' },
+          scenes: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                sceneTitle: { type: 'STRING' },
+                calloutText: { type: 'STRING' },
+                narrationText: { type: 'STRING' },
+                visualQuery: { type: 'STRING' },
+                visualAltHint: { type: 'STRING' },
+                transition: { type: 'STRING' },
+                motion: { type: 'STRING' },
+                sfxCue: { type: 'STRING' },
+              },
+              required: [
+                'sceneTitle',
+                'calloutText',
+                'narrationText',
+                'visualQuery',
+                'visualAltHint',
+                'transition',
+                'motion',
+                'sfxCue',
+              ],
+            },
+          },
+        },
+        required: ['videoTitle', 'youtubeDescription', 'suggestedStyle', 'suggestedMusicMood', 'scenes'],
+      };
+
+      const out = await generateStudioStructured(apiKey, sys, [{ text: prompt }], schema);
+      if (!out.ok) {
+        return json({ error: out.message }, out.status);
+      }
+
+      const rawScenes = Array.isArray(out.json.scenes) ? out.json.scenes.slice(0, maxAllowed) : [];
+      if (!rawScenes.length) {
+        return json({ error: 'AI planner could not generate valid scenes. Try rephrasing your topic.' }, 502);
+      }
+
+      const nextAutoQuota = await incrementAutoUsedVideos(userOrErr.uid, env, eff);
+
+      return json({
+        ok: true,
+        plan: {
+          videoTitle: strField(out.json.videoTitle).slice(0, 100) || topic.slice(0, 80) || 'Documentary Video',
+          youtubeDescription: strField(out.json.youtubeDescription).slice(0, 2000),
+          suggestedStyle: strField(out.json.suggestedStyle).slice(0, 60) || styleHint,
+          suggestedMusicMood: strField(out.json.suggestedMusicMood).slice(0, 40) || 'documentary',
+          scenes: rawScenes.map((s: unknown, idx: number) => {
+            const item = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+            return {
+              sceneTitle: strField(item.sceneTitle).slice(0, 80) || `Scene ${idx + 1}`,
+              calloutText: strField(item.calloutText).slice(0, 60),
+              narrationText: strField(item.narrationText).slice(0, 2200),
+              visualQuery: strField(item.visualQuery).slice(0, 120) || 'nature landscape documentary',
+              visualAltHint: strField(item.visualAltHint).slice(0, 200),
+              transition: strField(item.transition) || 'crossfade',
+              motion: strField(item.motion) || (idx % 2 === 0 ? 'zoom-in' : 'pan-right'),
+              sfxCue: strField(item.sfxCue) || (idx === 0 ? 'chime' : 'whoosh'),
+            };
+          }),
+        },
+        usedModel: out.usedModel,
+        autoQuota: nextAutoQuota,
+      });
+    } finally {
+      releaseUserConcurrencySlot(userOrErr.uid);
+    }
+  }
+
   if (url.pathname === '/api/referral' && request.method === 'POST') {
     const userOrErr = await verifyFirebaseUser(request);
     if (userOrErr instanceof Response) return userOrErr;
@@ -2057,4 +2369,83 @@ export async function incrementLiveUsedSeconds(
     globalCapSeconds: GLOBAL_DAILY_LIVE_SECONDS,
   };
 }
+
+export interface AutoQuotaSnapshot {
+  uid: string;
+  date: string;
+  usedVideos: number;
+  limitVideos: number;
+  remainingVideos: number;
+  maxScenes: number;
+  allowVideoAutomation: boolean;
+}
+
+export async function getAutoQuotaSnapshot(
+  uid: string,
+  env: WorkerEnv,
+  effArg?: EffectiveRuntimeState
+): Promise<AutoQuotaSnapshot> {
+  const eff = effArg || (await loadEffectiveRuntime(env));
+  const kv = env.USAGE_KV || fallbackKV;
+  const today = utcDateKey();
+  const limitVideos = Math.max(0, eff.runtime.dailyFreeAutoVideos ?? parseIntEnv(env.DAILY_FREE_AUTO_VIDEOS, 3));
+  let usedVideos = parseIntEnv((await kv.get(`auto:u:${uid}:${today}`)) || '0', 0);
+
+  const creds = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  if (creds) {
+    try {
+      const fsUsed = await getFirestoreAutoUsedVideos(creds, FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID, uid, today);
+      usedVideos = Math.max(usedVideos, fsUsed);
+    } catch (err) {
+      console.warn('[voice-studio] Auto quota Firestore check fell back to KV:', err);
+    }
+  }
+
+  return {
+    uid,
+    date: today,
+    usedVideos,
+    limitVideos,
+    remainingVideos: Math.max(0, limitVideos - usedVideos),
+    maxScenes: Math.max(3, Math.min(20, eff.runtime.maxAutoScenes || 8)),
+    allowVideoAutomation: eff.runtime.allowVideoAutomation !== false,
+  };
+}
+
+export async function incrementAutoUsedVideos(
+  uid: string,
+  env: WorkerEnv,
+  effArg?: EffectiveRuntimeState
+): Promise<AutoQuotaSnapshot> {
+  const eff = effArg || (await loadEffectiveRuntime(env));
+  const kv = env.USAGE_KV || fallbackKV;
+  const today = utcDateKey();
+  const limitVideos = Math.max(0, eff.runtime.dailyFreeAutoVideos ?? parseIntEnv(env.DAILY_FREE_AUTO_VIDEOS, 3));
+
+  const cur = parseIntEnv((await kv.get(`auto:u:${uid}:${today}`)) || '0', 0);
+  const nextKv = cur + 1;
+  await kv.put(`auto:u:${uid}:${today}`, String(nextKv), { expirationTtl: 172_800 });
+
+  let usedVideos = nextKv;
+  const creds = parseServiceAccount(env.FIREBASE_SERVICE_ACCOUNT_JSON);
+  if (creds) {
+    try {
+      const fsUsed = await incrementFirestoreAutoUsedVideos(creds, FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID, uid, today);
+      usedVideos = Math.max(usedVideos, fsUsed);
+    } catch (err) {
+      console.warn('[voice-studio] Auto quota Firestore write fell back to KV:', err);
+    }
+  }
+
+  return {
+    uid,
+    date: today,
+    usedVideos,
+    limitVideos,
+    remainingVideos: Math.max(0, limitVideos - usedVideos),
+    maxScenes: Math.max(3, Math.min(20, eff.runtime.maxAutoScenes || 8)),
+    allowVideoAutomation: eff.runtime.allowVideoAutomation !== false,
+  };
+}
+
 

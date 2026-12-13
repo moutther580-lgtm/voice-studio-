@@ -113,6 +113,12 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     siteNotice?: string;
     allowPdfStudio?: boolean;
     allowPodcastStudio?: boolean;
+    allowVideoAutomation?: boolean;
+    dailyFreeAutoVideos?: number;
+    maxAutoScenes?: number;
+    pixabayKeyMasked?: string;
+    pexelsKeyMasked?: string;
+    freesoundKeyMasked?: string;
     serviceAccountConfigured?: boolean;
     kvConfigured?: boolean;
     vercelEnvConfigured?: boolean;
@@ -128,6 +134,10 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     $('#adminMaintBadge').textContent = data.maintenanceMode ? 'Mode: Maintenance PAUSED' : 'Mode: Live Active';
     $('#adminMaskedKeysInfo').textContent =
       `Active Admin Key: ${data.adminKeyMasked || 'Not set'} · Host Env Key: ${data.envKeyMasked || 'Not set'}`;
+    const stockInfoEl = document.getElementById('adminMaskedStockKeysInfo');
+    if (stockInfoEl) {
+      stockInfoEl.textContent = `Pixabay: ${data.pixabayKeyMasked || 'Not set'} · Pexels: ${data.pexelsKeyMasked || 'Not set'} · Freesound: ${data.freesoundKeyMasked || 'Not set'}`;
+    }
     $('#adminDiagDetails').textContent =
       `Service account: ${data.serviceAccountConfigured ? 'Ready' : 'Not set'} · Edge KV: ${data.kvConfigured ? 'Connected' : 'Memory only'} · Vercel Auto-Push: ${data.vercelEnvConfigured ? 'Connected' : 'Setup once above'}`;
     if (typeof data.dailyFreeCharLimit === 'number') {
@@ -135,6 +145,14 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     }
     if (typeof data.globalDailyFreeChars === 'number') {
       $<HTMLInputElement>('#adminCfgGlobalCap').value = String(data.globalDailyFreeChars);
+    }
+    if (typeof data.dailyFreeAutoVideos === 'number') {
+      const el = document.getElementById('adminCfgAutoVideos') as HTMLInputElement | null;
+      if (el) el.value = String(data.dailyFreeAutoVideos);
+    }
+    if (typeof data.maxAutoScenes === 'number') {
+      const el = document.getElementById('adminCfgMaxScenes') as HTMLInputElement | null;
+      if (el) el.value = String(data.maxAutoScenes);
     }
     if (typeof data.siteNotice === 'string') {
       $<HTMLInputElement>('#adminCfgNotice').value = data.siteNotice;
@@ -147,6 +165,10 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     }
     if (typeof data.allowPodcastStudio === 'boolean') {
       $<HTMLInputElement>('#adminCfgPodcastStudio').checked = data.allowPodcastStudio;
+    }
+    if (typeof data.allowVideoAutomation === 'boolean') {
+      const el = document.getElementById('adminCfgAutoVideo') as HTMLInputElement | null;
+      if (el) el.checked = data.allowVideoAutomation;
     }
   };
 
@@ -179,6 +201,12 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
           siteNotice: cachedSummary.siteNotice,
           allowPdfStudio: cachedSummary.allowPdfStudio,
           allowPodcastStudio: cachedSummary.allowPodcastStudio,
+          allowVideoAutomation: cachedSummary.allowVideoAutomation,
+          dailyFreeAutoVideos: cachedSummary.dailyFreeAutoVideos,
+          maxAutoScenes: cachedSummary.maxAutoScenes,
+          pixabayKeyMasked: cachedSummary.pixabayKeyMasked,
+          pexelsKeyMasked: cachedSummary.pexelsKeyMasked,
+          freesoundKeyMasked: cachedSummary.freesoundKeyMasked,
         });
       } else {
         $('#adminSyncBadge').textContent = 'Sync: Check server';
@@ -274,6 +302,24 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     const maintenanceMode = $<HTMLInputElement>('#adminCfgMaintenance').checked;
     const allowPdfStudio = $<HTMLInputElement>('#adminCfgPdfStudio').checked;
     const allowPodcastStudio = $<HTMLInputElement>('#adminCfgPodcastStudio').checked;
+    const allowVideoAutomation = (document.getElementById('adminCfgAutoVideo') as HTMLInputElement | null)?.checked ?? true;
+    const dailyFreeAutoVideos = Math.max(
+      0,
+      Math.min(
+        1000,
+        parseInt((document.getElementById('adminCfgAutoVideos') as HTMLInputElement | null)?.value || '3', 10) || 0
+      )
+    );
+    const maxAutoScenes = Math.max(
+      3,
+      Math.min(
+        20,
+        parseInt((document.getElementById('adminCfgMaxScenes') as HTMLInputElement | null)?.value || '8', 10) || 8
+      )
+    );
+    const typedPixabay = (document.getElementById('adminCfgPixabayKey') as HTMLInputElement | null)?.value.trim() || '';
+    const typedPexels = (document.getElementById('adminCfgPexelsKey') as HTMLInputElement | null)?.value.trim() || '';
+    const typedFreesound = (document.getElementById('adminCfgFreesoundKey') as HTMLInputElement | null)?.value.trim() || '';
     const siteNotice = $<HTMLInputElement>('#adminCfgNotice').value.trim().slice(0, 400);
     const vercelProject = $<HTMLInputElement>('#adminVercelProject').value.trim();
     const vercelTeamId = $<HTMLInputElement>('#adminVercelTeam').value.trim();
@@ -303,6 +349,12 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
           siteNotice,
           allowPdfStudio,
           allowPodcastStudio,
+          allowVideoAutomation,
+          dailyFreeAutoVideos,
+          maxAutoScenes,
+          pixabayApiKey: typedPixabay || '__KEEP__',
+          pexelsApiKey: typedPexels || '__KEEP__',
+          freesoundApiKey: typedFreesound || '__KEEP__',
           pushToVercel: !clearKey,
           vercelProject: vercelProject || undefined,
           vercelTeamId: vercelTeamId || undefined,
@@ -330,6 +382,10 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
       $<HTMLInputElement>('#adminCfgApiKey').type = 'password';
       $('#adminToggleKeyVis').textContent = 'Show';
       $<HTMLInputElement>('#adminVercelToken').value = '';
+      ['adminCfgPixabayKey', 'adminCfgPexelsKey', 'adminCfgFreesoundKey'].forEach((id) => {
+        const inp = document.getElementById(id) as HTMLInputElement | null;
+        if (inp) inp.value = '';
+      });
 
       if (!(res.ok && data.ok && data.persistedToFirestore)) {
         await fb.adminSaveServerConfig({
@@ -341,6 +397,12 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
           siteNotice,
           allowPdfStudio,
           allowPodcastStudio,
+          allowVideoAutomation,
+          dailyFreeAutoVideos,
+          maxAutoScenes,
+          pixabayApiKey: typedPixabay || '__KEEP__',
+          pexelsApiKey: typedPexels || '__KEEP__',
+          freesoundApiKey: typedFreesound || '__KEEP__',
           updatedBy: user.email || 'moutther580@gmail.com',
         });
       }
@@ -377,6 +439,12 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
           siteNotice,
           allowPdfStudio,
           allowPodcastStudio,
+          allowVideoAutomation,
+          dailyFreeAutoVideos,
+          maxAutoScenes,
+          pixabayKeyMasked: typedPixabay ? maskShort(typedPixabay) : cachedSummary?.pixabayKeyMasked,
+          pexelsKeyMasked: typedPexels ? maskShort(typedPexels) : cachedSummary?.pexelsKeyMasked,
+          freesoundKeyMasked: typedFreesound ? maskShort(typedFreesound) : cachedSummary?.freesoundKeyMasked,
         });
         setServerStatus('Saved configuration to Firestore and cleared from browser input.');
       }

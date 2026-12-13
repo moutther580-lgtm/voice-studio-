@@ -633,18 +633,37 @@ export interface ServerConfigDoc {
   siteNotice: string;
   allowPdfStudio: boolean;
   allowPodcastStudio: boolean;
+  allowVideoAutomation?: boolean;
+  dailyFreeAutoVideos?: number;
+  maxAutoScenes?: number;
+  pixabayApiKey?: string;
+  pexelsApiKey?: string;
+  freesoundApiKey?: string;
   updatedBy: string;
   updatedAt?: { toDate?: () => Date };
 }
 
-export async function adminGetServerConfig(): Promise<Omit<ServerConfigDoc, 'geminiApiKey'> & { hasGeminiApiKey: boolean; geminiApiKeyMasked: string } | null> {
+function maskKeyVal(rawVal?: string): string {
+  const k = (rawVal || '').trim();
+  return !k ? 'Not set' : k.length <= 8 ? '••••' : `${k.slice(0, 6)}••••${k.slice(-4)}`;
+}
+
+export async function adminGetServerConfig(): Promise<
+  | (Omit<ServerConfigDoc, 'geminiApiKey' | 'pixabayApiKey' | 'pexelsApiKey' | 'freesoundApiKey'> & {
+      hasGeminiApiKey: boolean;
+      geminiApiKeyMasked: string;
+      pixabayKeyMasked: string;
+      pexelsKeyMasked: string;
+      freesoundKeyMasked: string;
+    })
+  | null
+> {
   const path = 'serverConfig/runtime';
   try {
     const snap = await getDoc(doc(db, 'serverConfig', 'runtime'));
     if (!snap.exists()) return null;
     const raw = snap.data() as ServerConfigDoc;
     const k = (raw.geminiApiKey || '').trim();
-    const masked = !k ? 'Not set' : k.length <= 8 ? '••••' : `${k.slice(0, 6)}••••${k.slice(-4)}`;
     return {
       id: raw.id,
       dailyFreeCharLimit: raw.dailyFreeCharLimit,
@@ -653,10 +672,16 @@ export async function adminGetServerConfig(): Promise<Omit<ServerConfigDoc, 'gem
       siteNotice: raw.siteNotice,
       allowPdfStudio: raw.allowPdfStudio,
       allowPodcastStudio: raw.allowPodcastStudio,
+      allowVideoAutomation: raw.allowVideoAutomation !== false,
+      dailyFreeAutoVideos: typeof raw.dailyFreeAutoVideos === 'number' ? raw.dailyFreeAutoVideos : 3,
+      maxAutoScenes: typeof raw.maxAutoScenes === 'number' ? raw.maxAutoScenes : 8,
       updatedBy: raw.updatedBy,
       updatedAt: raw.updatedAt,
       hasGeminiApiKey: Boolean(k),
-      geminiApiKeyMasked: masked,
+      geminiApiKeyMasked: maskKeyVal(k),
+      pixabayKeyMasked: maskKeyVal(raw.pixabayApiKey),
+      pexelsKeyMasked: maskKeyVal(raw.pexelsApiKey),
+      freesoundKeyMasked: maskKeyVal(raw.freesoundApiKey),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -672,11 +697,17 @@ export async function adminSaveServerConfig(input: {
   siteNotice: string;
   allowPdfStudio: boolean;
   allowPodcastStudio: boolean;
+  allowVideoAutomation?: boolean;
+  dailyFreeAutoVideos?: number;
+  maxAutoScenes?: number;
+  pixabayApiKey?: string;
+  pexelsApiKey?: string;
+  freesoundApiKey?: string;
   updatedBy: string;
 }): Promise<void> {
   const path = 'serverConfig/runtime';
   const ref = doc(db, 'serverConfig', 'runtime');
-  const commonFields = {
+  const commonFields: Record<string, unknown> = {
     id: 'runtime',
     dailyFreeCharLimit: Math.max(0, Math.min(1000000, Math.trunc(input.dailyFreeCharLimit))),
     globalDailyFreeChars: Math.max(0, Math.min(100000000, Math.trunc(input.globalDailyFreeChars))),
@@ -684,9 +715,22 @@ export async function adminSaveServerConfig(input: {
     siteNotice: input.siteNotice.trim().slice(0, 400),
     allowPdfStudio: Boolean(input.allowPdfStudio),
     allowPodcastStudio: Boolean(input.allowPodcastStudio),
+    allowVideoAutomation: input.allowVideoAutomation !== false,
+    dailyFreeAutoVideos: Math.max(0, Math.min(1000, Math.trunc(input.dailyFreeAutoVideos ?? 3))),
+    maxAutoScenes: Math.max(3, Math.min(20, Math.trunc(input.maxAutoScenes ?? 8))),
     updatedBy: (input.updatedBy || 'admin@voice-studio').trim().slice(0, 254),
     updatedAt: serverTimestamp(),
   };
+  if (typeof input.pixabayApiKey === 'string' && input.pixabayApiKey !== '__KEEP__') {
+    commonFields.pixabayApiKey = input.pixabayApiKey.trim().slice(0, 256);
+  }
+  if (typeof input.pexelsApiKey === 'string' && input.pexelsApiKey !== '__KEEP__') {
+    commonFields.pexelsApiKey = input.pexelsApiKey.trim().slice(0, 256);
+  }
+  if (typeof input.freesoundApiKey === 'string' && input.freesoundApiKey !== '__KEEP__') {
+    commonFields.freesoundApiKey = input.freesoundApiKey.trim().slice(0, 256);
+  }
+
   try {
     if (input.preserveExistingKey) {
       try {

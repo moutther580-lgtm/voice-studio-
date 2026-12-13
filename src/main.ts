@@ -23,6 +23,12 @@ import { ensureAuthListener, getFirebaseMod, hasLikelyFirebaseAuthSession } from
 import type { LedgerEntryDoc, UserWalletDoc } from './firebase';
 import { ACCOUNT_CARD_HTML, AUTH_CARD_HTML, CONVERTER_WORKSPACE_HTML, VERIFY_BOX_HTML } from './private-screens';
 import {
+  CUSTOM_STYLE_ID,
+  SPEAKING_STYLES,
+  mountSpeakingStyleCombobox,
+  type StyleComboboxHandle,
+} from './speaking-styles';
+import {
   MODELS,
   VOICES,
   applyDictionary,
@@ -124,6 +130,9 @@ let signedInScreensMounted = false;
 let workspaceEventsBound = false;
 let liveTeacherUnmountFn: (() => void) | null = null;
 let liveTeacherMountedKey = '';
+let autoStudioUnmountFn: (() => void) | null = null;
+let autoStudioMountedKey = '';
+let speechStyleCombobox: StyleComboboxHandle | null = null;
 
 function isAdminActive(user: User | null): boolean {
   return Boolean(user && user.emailVerified && verifiedAdminUid && user.uid === verifiedAdminUid && verifiedAdminSession);
@@ -1476,6 +1485,21 @@ function syncPrivateWorkspaceVisibility(activePageId: PageId) {
     }
   }
 
+  if (activePageId === 'videoAutomation') {
+    const authSlot = byId('autoInlineAuthSlot');
+    const authActionRow = byId('autoAuthActionRow');
+    if (!currentUser) {
+      if (authActionRow) authActionRow.hidden = true;
+      if (authSlot && !byId('authCard')) {
+        authSlot.innerHTML = AUTH_CARD_HTML;
+        bindAuthCardControls();
+      }
+    } else {
+      if (authSlot) authSlot.innerHTML = '';
+      if (authActionRow) authActionRow.hidden = currentUser.emailVerified;
+    }
+  }
+
   if (activePageId === 'account' && currentUser && currentUser.emailVerified) {
     mountAccountCardIntoOutlet();
   }
@@ -1485,7 +1509,7 @@ function route(moveFocus: boolean) {
   let targetRoute = resolveRoute();
   let id = targetRoute.pageId;
 
-  if (id === 'app' || id === 'liveTeacher') {
+  if (id === 'app' || id === 'liveTeacher' || id === 'videoAutomation') {
     void ensureAuthListener(handleAuthUser);
   }
 
@@ -1506,6 +1530,11 @@ function route(moveFocus: boolean) {
   if (id !== 'liveTeacher' && liveTeacherUnmountFn) {
     liveTeacherUnmountFn();
     liveTeacherMountedKey = '';
+  }
+
+  if (id !== 'videoAutomation' && autoStudioUnmountFn) {
+    autoStudioUnmountFn();
+    autoStudioMountedKey = '';
   }
 
   const outlet = byId('pageOutlet');
@@ -1567,6 +1596,28 @@ function route(moveFocus: boolean) {
             navigateToPage('app', true);
             byId('text')?.focus();
           },
+          navigateToPage: (target, focus) => navigateToPage(target, focus),
+        });
+      })();
+    }
+  }
+
+  if (id === 'videoAutomation') {
+    const nextAutoKey = currentUser?.emailVerified
+      ? `verified:${currentUser.uid}`
+      : currentUser
+        ? `unverified:${currentUser.uid}`
+        : 'anon';
+    if (outletReplaced || autoStudioMountedKey !== nextAutoKey) {
+      autoStudioMountedKey = nextAutoKey;
+      void (async () => {
+        const { mountVideoAutomation, unmountVideoAutomation } = await import('./automation-studio');
+        autoStudioUnmountFn = unmountVideoAutomation;
+        if (resolveRoute().pageId !== 'videoAutomation') return;
+        await mountVideoAutomation({
+          getCurrentUser: () => currentUser,
+          isByokActive,
+          getByokKey: () => byokKey.trim(),
           navigateToPage: (target, focus) => navigateToPage(target, focus),
         });
       })();
@@ -1997,6 +2048,8 @@ function mountSignedInScreensOnce() {
 }
 
 function unmountSignedInScreens() {
+  speechStyleCombobox?.destroy();
+  speechStyleCombobox = null;
   const root = byId('appPrivateRoot');
   if (root) {
     root.innerHTML = '';
@@ -2077,6 +2130,10 @@ async function handleAuthUser(user: User | null) {
     if (liveTeacherUnmountFn) {
       liveTeacherUnmountFn();
       liveTeacherMountedKey = '';
+    }
+    if (autoStudioUnmountFn) {
+      autoStudioUnmountFn();
+      autoStudioMountedKey = '';
     }
     unmountSignedInScreens();
     headerUser.hidden = true;
@@ -2240,6 +2297,17 @@ function populateSelects() {
     voiceEl.appendChild(opt.cloneNode(true));
     voiceBEl.appendChild(opt);
   }
+
+  const stylePresetEl = byId<HTMLSelectElement>('stylePreset');
+  if (stylePresetEl) {
+    stylePresetEl.innerHTML = '';
+    for (const st of SPEAKING_STYLES) {
+      const opt = document.createElement('option');
+      opt.value = st.prompt;
+      opt.textContent = st.id === CUSTOM_STYLE_ID ? 'Custom (write your own)' : `${st.label} (${st.category})`;
+      stylePresetEl.appendChild(opt);
+    }
+  }
 }
 
 function syncAdvancedSummary() {
@@ -2316,14 +2384,16 @@ function updateCounts() {
 
 function syncStylePresetSelect(styleValue: string) {
   const sel = byId<HTMLSelectElement>('stylePreset');
-  if (!sel) return;
   const trimmed = styleValue.trim();
-  if (!trimmed) {
-    sel.value = '';
-    return;
+  if (sel) {
+    if (!trimmed) {
+      sel.value = '';
+    } else {
+      const hasMatch = Array.from(sel.options).some((opt) => opt.value !== CUSTOM_STYLE_ID && opt.value === trimmed);
+      sel.value = hasMatch ? trimmed : CUSTOM_STYLE_ID;
+    }
   }
-  const hasMatch = Array.from(sel.options).some((opt) => opt.value !== '__custom__' && opt.value === trimmed);
-  sel.value = hasMatch ? trimmed : '__custom__';
+  speechStyleCombobox?.setSelectedByPrompt(trimmed);
 }
 
 function drawDict() {
@@ -2403,6 +2473,30 @@ function bindWorkspaceInteractionsOnce() {
   $<HTMLSelectElement>('#voiceB').value = cfg.voiceB;
   $<HTMLSelectElement>('#mode').value = cfg.mode;
   $<HTMLInputElement>('#style').value = cfg.style;
+  const styleMount = byId('styleComboboxMount');
+  if (styleMount) {
+    speechStyleCombobox?.destroy();
+    speechStyleCombobox = mountSpeakingStyleCombobox({
+      container: styleMount,
+      inputId: 'speechStyleCombobox',
+      labelText: 'Search speaking style (39 styles)',
+      initialPrompt: cfg.style,
+      onSelect: (opt) => {
+        if (opt.id === CUSTOM_STYLE_ID) {
+          byId('style')?.focus();
+          say('Type your custom speaking style instruction in the box below.');
+          return;
+        }
+        cfg.style = opt.prompt;
+        $<HTMLInputElement>('#style').value = opt.prompt;
+        const presetEl = byId<HTMLSelectElement>('stylePreset');
+        if (presetEl) presetEl.value = opt.prompt;
+        saveCfg();
+        say(`Speaking style set to: ${opt.label}.`);
+      },
+      onAnnounce: (msg) => say(msg),
+    });
+  }
   syncStylePresetSelect(cfg.style);
   $<HTMLInputElement>('#chunk').value = String(cfg.chunk);
   $<HTMLInputElement>('#pause').value = String(cfg.pause);
@@ -2496,13 +2590,15 @@ function bindWorkspaceInteractionsOnce() {
   });
   $('#stylePreset').addEventListener('change', (e) => {
     const val = (e.target as HTMLSelectElement).value;
-    if (val === '__custom__') {
+    if (val === CUSTOM_STYLE_ID) {
+      speechStyleCombobox?.setSelectedByPrompt(CUSTOM_STYLE_ID);
       $('#style').focus();
       say('Type your custom speaking style instruction in the text field below.');
       return;
     }
     cfg.style = val;
     $<HTMLInputElement>('#style').value = val;
+    speechStyleCombobox?.setSelectedByPrompt(val);
     saveCfg();
     say(val ? `Speaking style set to: ${val}.` : 'Speaking style reset to standard natural delivery.');
   });

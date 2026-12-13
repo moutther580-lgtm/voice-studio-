@@ -318,6 +318,12 @@ const HOME_HTML = `<section id="tool" data-page-section="tool">
           <img src="/images/urdu-rtl-subtitles.webp" alt="Preview of right-to-left Urdu and left-to-right English subtitle video layouts for Reels and YouTube" width="800" height="400" loading="lazy" decoding="async">
         </figure>
       </article>
+
+      <article class="capability-card">
+        <h3><a href="/automation" data-page="videoAutomation">Video Automation Studio</a></h3>
+        <p>Turn a topic or script into a complete YouTube documentary MP4 with 39 speaking styles, copyright-free stock B-roll cutaways, animated highlight callouts, sound effects, and auto-ducked background music—built 100% accessible for blind creators.</p>
+        <p class="hint"><a href="/automation" data-page="videoAutomation">Open Video Automation Studio →</a></p>
+      </article>
     </div>
   </section>
 
@@ -861,6 +867,229 @@ const LIVE_TEACHER_HTML = `<section id="liveTeacher" data-page-section="liveTeac
     <div class="audience-item">
       <h3>Turn lessons into offline MP3s</h3>
       <p>Ask your teacher to summarize any lesson into plain revision notes, send them to <a href="/app" data-page="app">Speech Studio</a> in one click, and download a compact ~28 MB/hr MP3 for offline review.</p>
+    </div>
+  </div>
+</section>`;
+
+const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="videoAutomation" class="legal">
+  ${renderBreadcrumbs('Video Automation Studio', '/automation')}
+  <div class="section-head-row">
+    <h1 tabindex="-1">Video Automation Studio: Topic to Documentary Video</h1>
+    <button type="button" class="sec listen-section-btn" data-listen-target="#videoAutomation" aria-pressed="false">Listen to this section</button>
+  </div>
+  <p class="lead">Turn your exact topic or script into an original, monetizable YouTube documentary MP4 directly inside your browser. Designed with NVDA and TalkBack accessibility first: 39 speaking styles, multi-cut copyright-free stock visuals, animated highlight callouts, crisp transition SFX, and auto-ducked background music.</p>
+
+  <div id="autoAuthPromptCard" class="card">
+    <h2 id="autoAuthTitle">Sign in to open Video Automation Studio</h2>
+    <p id="autoAuthLead" class="hint">Verified accounts get free daily automated documentaries, copyright-safe online stock media, procedural Content-ID-safe music &amp; SFX, and MP4 browser rendering.</p>
+    <div id="autoAuthActionRow" class="btn-group">
+      <a href="/app" data-page="app" class="btn">Sign in via Speech Studio (/app)</a>
+      <a href="/guides/blind-low-vision-students-audio-textbooks" data-page="guideBlindStudents" class="btn sec">Screen-reader accessibility guide</a>
+    </div>
+    <div id="autoInlineAuthSlot"></div>
+  </div>
+
+  <div id="autoWorkspace" class="auto-studio-shell" hidden>
+    <div class="card compact-bar" id="autoQuotaCard">
+      <p id="autoQuotaText" class="account-meta" role="status" aria-live="polite">Checking daily Video Automation quota…</p>
+    </div>
+
+    <div class="card" id="autoPlannerCard">
+      <h2>1. Topic, Script &amp; Expressive Voice Settings</h2>
+      <div class="row">
+        <div>
+          <label for="autoInputMode">Input mode</label>
+          <select id="autoInputMode">
+            <option value="topic" selected>Write AI documentary strictly from my Topic</option>
+            <option value="script">Use &amp; structure my own Script / Notes</option>
+          </select>
+        </div>
+        <div>
+          <label for="autoLangSelect">Narration &amp; caption language</label>
+          <select id="autoLangSelect">
+            <option value="Auto" selected>Auto (match input language)</option>
+            <option value="Urdu">Urdu (اردو نستعلیق)</option>
+            <option value="English">English</option>
+            <option value="Hindi">Hindi</option>
+            <option value="Arabic">Arabic</option>
+          </select>
+        </div>
+        <div>
+          <label for="autoSceneCount">Target scene count</label>
+          <select id="autoSceneCount">
+            <option value="3">3 scenes (~30–45 sec)</option>
+            <option value="4">4 scenes (~45–60 sec)</option>
+            <option value="5">5 scenes (~60–75 sec)</option>
+            <option value="6" selected>6 scenes (~75–90 sec)</option>
+            <option value="8">8 scenes (~2 min)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="autoTopicWrap">
+        <label for="autoTopicInput">Documentary topic or exact question</label>
+        <input id="autoTopicInput" type="text" dir="auto" maxlength="400" placeholder="Example: James Webb Space Telescope discoveries in Urdu, or History of Zero">
+      </div>
+
+      <div id="autoScriptWrap" hidden>
+        <label for="autoScriptInput">Paste your own documentary script (split cleanly into scenes)</label>
+        <textarea id="autoScriptInput" rows="5" dir="auto" maxlength="12000" placeholder="Paste your Urdu or English documentary paragraphs here..."></textarea>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="autoVoiceSelect">Narrator voice</label>
+          <select id="autoVoiceSelect"></select>
+        </div>
+        <div>
+          <label for="autoModelSelect">Voice model</label>
+          <select id="autoModelSelect"></select>
+        </div>
+      </div>
+
+      <div id="autoStyleComboboxMount"></div>
+
+      <div id="autoCustomStyleWrap" hidden>
+        <label for="autoCustomStyleInput">Custom speaking style prompt (never spoken aloud)</label>
+        <input id="autoCustomStyleInput" type="text" dir="auto" maxlength="200" placeholder="Example: gripping investigative YouTube documentary host with crisp emphasis">
+      </div>
+
+      <div class="btn-group">
+        <button id="autoPlanBtn" type="button">Generate Documentary Storyboard &amp; Find Stock Media</button>
+        <button id="autoSplitLocalBtn" type="button" class="sec">Quick Split Script Locally (No Planner Quota)</button>
+      </div>
+      <p id="autoPlanStatus" class="hint" role="status" aria-live="polite"></p>
+      <p id="autoPlanErr" class="hint err-msg" role="alert" aria-live="assertive"></p>
+    </div>
+
+    <section class="card" id="autoStoryboardCard" aria-labelledby="autoStoryboardHeading" hidden>
+      <div class="sample-head">
+        <div>
+          <h2 id="autoStoryboardHeading">2. Scene Storyboard, Dual B-Roll Visuals &amp; Highlight Badges</h2>
+          <p class="hint">Each scene automatically pairs your chosen photo with a second B-roll cutaway photo mid-scene, plus an animated highlight badge—with full Alt Text descriptions for blind creators.</p>
+        </div>
+        <button id="autoAddSceneBtn" type="button" class="sec">+ Add Scene</button>
+      </div>
+      <div id="autoScenesList"></div>
+    </section>
+
+    <div class="card" id="autoMixAndRenderCard">
+      <h2>3. Background Music, Sound Effects &amp; Video Export Settings</h2>
+      <div class="row">
+        <div>
+          <label for="autoMusicMood">Copyright-free music track / mood</label>
+          <select id="autoMusicMood">
+            <option value="documentary" selected>Investigative Documentary Pulse (0% Copyright Risk)</option>
+            <option value="calm">Calm Educational Ambient Pad</option>
+            <option value="mystery">Mystery &amp; Deep History Tension</option>
+            <option value="uplifting">Uplifting Science &amp; Tech Progress</option>
+            <option value="spiritual">Serene Spiritual / Reflective</option>
+            <option value="dramatic">Dramatic Cinema Underscore</option>
+            <option value="__stock_cc0__">Search Online CC0 Public-Domain Music Track…</option>
+            <option value="__custom_upload__">Upload My Own MP3 / WAV Track…</option>
+            <option value="none">No Background Music (Voice + SFX only)</option>
+          </select>
+        </div>
+        <div>
+          <label for="autoMusicVol">Music volume (auto-ducks under voice)</label>
+          <select id="autoMusicVol">
+            <option value="0.2">Subtle (20%)</option>
+            <option value="0.4" selected>Balanced Documentary (40%)</option>
+            <option value="0.65">Prominent Bed (65%)</option>
+            <option value="0">Muted (0%)</option>
+          </select>
+        </div>
+        <div>
+          <label for="autoSfxVol">Transition &amp; callout sound effects (SFX)</label>
+          <select id="autoSfxVol">
+            <option value="0.3">Gentle (30%)</option>
+            <option value="0.5" selected>Broadcast Standard (50%)</option>
+            <option value="0.75">Punchy YouTube Style (75%)</option>
+            <option value="0">Off (0%)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="autoCc0AudioWrap" class="auto-sub-box" hidden>
+        <div class="auto-search-row">
+          <div style="flex:1 1 240px">
+            <label for="autoCc0AudioQuery">Search CC0 &amp; Royalty-Free Music (Openverse / Freesound)</label>
+            <input id="autoCc0AudioQuery" type="text" maxlength="120" value="ambient documentary background" placeholder="e.g. ambient piano documentary">
+          </div>
+          <button id="autoCc0AudioSearchBtn" type="button" class="sec">Search CC0 Tracks</button>
+        </div>
+        <div id="autoCc0AudioResults" class="hint" role="region" aria-live="polite" aria-label="CC0 background audio search results"></div>
+      </div>
+
+      <div id="autoCustomAudioWrap" class="auto-sub-box" hidden>
+        <label for="autoCustomAudioFile">Upload your own royalty-free MP3 or WAV track (loops &amp; auto-ducks automatically)</label>
+        <input id="autoCustomAudioFile" type="file" accept="audio/*">
+        <p id="autoCustomAudioInfo" class="hint" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="autoAspectSelect">Video format &amp; layout</label>
+          <select id="autoAspectSelect">
+            <option value="16:9" selected>1280×720 YouTube Landscape (16:9)</option>
+            <option value="9:16">720×1280 Shorts / Reels Vertical (9:16)</option>
+            <option value="1:1">720×720 Square Social Video (1:1)</option>
+          </select>
+        </div>
+      </div>
+
+      <label class="inline-check">
+        <input id="autoShowLowerThirds" type="checkbox" checked>
+        <span>Show animated chapter pills &amp; key-stat highlight callout badges</span>
+      </label>
+      <label class="inline-check">
+        <input id="autoShowCaptions" type="checkbox" checked>
+        <span>Burn in high-contrast RTL Urdu / LTR English synced captions</span>
+      </label>
+
+      <div class="btn-group">
+        <button id="autoBuildVideoBtn" type="button">Build Complete MP4 Video in Browser</button>
+        <button id="autoCancelVideoBtn" type="button" class="dng" hidden>Cancel Render</button>
+      </div>
+      <progress id="autoRenderProgress" value="0" max="100" aria-label="Video automation render progress" hidden></progress>
+      <p id="autoRenderStatus" class="hint" role="status" aria-live="polite"></p>
+      <p id="autoRenderErr" class="hint err-msg" role="alert" aria-live="assertive"></p>
+    </div>
+
+    <section class="card" id="autoOutputCard" aria-labelledby="autoOutputHeading" hidden>
+      <h2 id="autoOutputHeading">4. Finished Video, Mastered Audio &amp; YouTube Pack</h2>
+      <video id="autoPreviewVideo" controls class="auto-preview-media" aria-label="Rendered documentary video preview"></video>
+      <label for="autoPreviewAudio">Mastered stereo mix (Voice + Auto-Ducked Music + SFX)</label>
+      <audio id="autoPreviewAudio" controls aria-label="Mastered documentary audio mix preview"></audio>
+
+      <div class="btn-group">
+        <button id="autoDlVideoBtn" type="button">Download Video (.MP4 / .WebM)</button>
+        <button id="autoDlAudioBtn" type="button" class="sec">Download Master Audio (.WAV)</button>
+        <button id="autoDlSrtBtn" type="button" class="sec">Download .SRT Subtitles</button>
+        <button id="autoDlVttBtn" type="button" class="sec">Download .VTT Subtitles</button>
+      </div>
+
+      <hr class="divider">
+
+      <label for="autoYtTitle">YouTube Video Title</label>
+      <input id="autoYtTitle" type="text" dir="auto" maxlength="120">
+      <label for="autoYtDesc">YouTube Description with Auto-Generated Chapter Timestamps &amp; Attribution Credits</label>
+      <textarea id="autoYtDesc" rows="7" dir="auto"></textarea>
+      <div class="btn-group">
+        <button id="autoCopyYtPackBtn" type="button" class="sec">Copy Title, Timestamps &amp; Credits</button>
+      </div>
+    </section>
+  </div>
+
+  <h2>Accessible, zero-copyright YouTube documentary automation</h2>
+  <div class="audience-two-col">
+    <div class="audience-item">
+      <h3>2.5D Ken Burns &amp; Dual B-Roll Pacing</h3>
+      <p>Every scene keeps viewers engaged with slow zoom/pan motion, mid-scene visual cutaways, animated chapter lower-thirds, and key-stat callout badges rendered offline in your browser.</p>
+    </div>
+    <div class="audience-item">
+      <h3>Safe for YouTube Monetization</h3>
+      <p>Original educational scripts combined with Wikimedia Commons, NASA, Openverse CC0 visuals, Content-ID-free procedural soundtracks, and auto-compiled attribution credits.</p>
     </div>
   </div>
 </section>`;
@@ -1486,6 +1715,16 @@ export const ROUTES = [
     breadcrumbLabel: 'Live AI Teacher',
     robots: 'index, follow, max-snippet:-1, max-image-preview:large',
     html: LIVE_TEACHER_HTML,
+  },
+  {
+    pageId: 'videoAutomation',
+    path: '/automation',
+    title: 'Video Automation Studio: Documentary MP4 Maker | Voice Studio',
+    description:
+      'Turn any topic or script into a copyright-free documentary MP4 with 39 speaking styles, dual B-roll stock photos, SFX, auto-ducked music, and RTL Urdu captions—built accessible for blind YouTube creators.',
+    breadcrumbLabel: 'Video Automation',
+    robots: 'index, follow, max-snippet:-1, max-image-preview:large',
+    html: VIDEO_AUTOMATION_HTML,
   },
   {
     pageId: 'guides',

@@ -623,6 +623,12 @@ export interface ServerRuntimeConfig {
   siteNotice: string;
   allowPdfStudio: boolean;
   allowPodcastStudio: boolean;
+  allowVideoAutomation: boolean;
+  dailyFreeAutoVideos: number;
+  maxAutoScenes: number;
+  pixabayApiKey?: string;
+  pexelsApiKey?: string;
+  freesoundApiKey?: string;
   updatedBy: string;
   updatedAt?: string;
 }
@@ -657,6 +663,12 @@ export async function getFirestoreServerConfig(
     siteNotice: readStr(f, 'siteNotice', ''),
     allowPdfStudio: readBool(f, 'allowPdfStudio', true),
     allowPodcastStudio: readBool(f, 'allowPodcastStudio', true),
+    allowVideoAutomation: readBool(f, 'allowVideoAutomation', true),
+    dailyFreeAutoVideos: Math.max(0, readInt(f, 'dailyFreeAutoVideos', 3)),
+    maxAutoScenes: Math.max(3, Math.min(20, readInt(f, 'maxAutoScenes', 8))),
+    pixabayApiKey: readStr(f, 'pixabayApiKey', ''),
+    pexelsApiKey: readStr(f, 'pexelsApiKey', ''),
+    freesoundApiKey: readStr(f, 'freesoundApiKey', ''),
     updatedBy: readStr(f, 'updatedBy', ''),
     updatedAt,
   };
@@ -687,6 +699,12 @@ export async function saveFirestoreServerConfig(
         siteNotice: { stringValue: cfg.siteNotice.slice(0, 400) },
         allowPdfStudio: { booleanValue: Boolean(cfg.allowPdfStudio) },
         allowPodcastStudio: { booleanValue: Boolean(cfg.allowPodcastStudio) },
+        allowVideoAutomation: { booleanValue: Boolean(cfg.allowVideoAutomation) },
+        dailyFreeAutoVideos: { integerValue: String(Math.max(0, Math.min(1000, cfg.dailyFreeAutoVideos))) },
+        maxAutoScenes: { integerValue: String(Math.max(3, Math.min(20, cfg.maxAutoScenes))) },
+        pixabayApiKey: { stringValue: (cfg.pixabayApiKey || '').slice(0, 256) },
+        pexelsApiKey: { stringValue: (cfg.pexelsApiKey || '').slice(0, 256) },
+        freesoundApiKey: { stringValue: (cfg.freesoundApiKey || '').slice(0, 256) },
         updatedBy: { stringValue: cfg.updatedBy.slice(0, 254) },
         updatedAt: { timestampValue: nowIso },
       },
@@ -769,4 +787,76 @@ export async function addFirestoreLiveUsedSeconds(
 
   return getFirestoreLiveUsedSeconds(creds, projectId, databaseId, safeUid, safeDate);
 }
+
+export async function getFirestoreAutoUsedVideos(
+  creds: ServiceAccountCreds,
+  projectId: string,
+  databaseId: string,
+  uid: string,
+  todayStr: string
+): Promise<number> {
+  const safeUid = assertSafeDocId(uid, 'uid');
+  const safeDate = assertSafeDocId(todayStr, 'date');
+  const token = await getGoogleAccessToken(creds);
+  const docUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents/systemCounters/auto_${safeUid}_${safeDate}`;
+  const res = await fetch(docUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 404) return 0;
+  if (!res.ok) {
+    throw new Error(`Auto quota fetch failed (${res.status})`);
+  }
+  const doc = (await res.json()) as { fields?: Record<string, FsValue> };
+  return Math.max(0, readInt(doc.fields, 'usedVideos', 0));
+}
+
+export async function incrementFirestoreAutoUsedVideos(
+  creds: ServiceAccountCreds,
+  projectId: string,
+  databaseId: string,
+  uid: string,
+  todayStr: string
+): Promise<number> {
+  const safeUid = assertSafeDocId(uid, 'uid');
+  const safeDate = assertSafeDocId(todayStr, 'date');
+  const token = await getGoogleAccessToken(creds);
+  const nowIso = new Date().toISOString();
+  const base = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/${databaseId}/documents`;
+
+  const res = await fetch(`${base}:commit`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      writes: [
+        {
+          update: {
+            name: `projects/${projectId}/databases/${databaseId}/documents/systemCounters/auto_${safeUid}_${safeDate}`,
+            fields: {
+              uid: { stringValue: safeUid },
+              date: { stringValue: safeDate },
+              updatedAt: { timestampValue: nowIso },
+            },
+          },
+          updateMask: { fieldPaths: ['uid', 'date', 'updatedAt'] },
+          updateTransforms: [
+            {
+              fieldPath: 'usedVideos',
+              increment: { integerValue: '1' },
+            },
+          ],
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Auto quota increment failed (${res.status})`);
+  }
+
+  return getFirestoreAutoUsedVideos(creds, projectId, databaseId, safeUid, safeDate);
+}
+
 
