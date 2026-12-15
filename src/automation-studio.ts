@@ -12,6 +12,7 @@ import {
   renderAutomatedDocumentaryVideo,
   renderYouTubeThumbnailBlob,
   type AutoRenderScene,
+  type AutoVisualMode,
   type SceneMotion,
   type SceneTransition,
 } from './auto-video-render';
@@ -59,6 +60,12 @@ interface AutomationSceneState {
   transition: SceneTransition;
   motion: SceneMotion;
   sfxCue: SfxCue;
+  characterMood?: string;
+  companionMood?: string;
+  speakerRole?: 'host' | 'companion';
+  cameraShot?: string;
+  settingTheme?: string;
+  propIcon?: string;
   candidates: StockCandidate[];
   selectedCandidateIdx: number;
   searching: boolean;
@@ -66,8 +73,10 @@ interface AutomationSceneState {
 
 interface PresetConfig {
   label: string;
+  visualMode: AutoVisualMode;
   styleId: string;
   voice: string;
+  voice2?: string;
   sceneCount: string;
   musicMood: MusicMood;
   musicVol: string;
@@ -77,8 +86,59 @@ interface PresetConfig {
 }
 
 const AUTOMATION_PRESETS: Record<string, PresetConfig> = {
+  cartoon_dialogue_shorts: {
+    label: '2-Character Cartoon Shorts (9:16)',
+    visualMode: 'cartoon-dialogue',
+    styleId: 'fast_energetic',
+    voice: 'Puck',
+    voice2: 'Kore',
+    sceneCount: '6',
+    musicMood: 'uplifting',
+    musicVol: '0.4',
+    sfxVol: '0.75',
+    transitionMode: 'zoom-reveal',
+    aspect: '9:16',
+  },
+  cartoon_dialogue_show: {
+    label: '2-Character Cartoon Show (16:9)',
+    visualMode: 'cartoon-dialogue',
+    styleId: 'storyteller',
+    voice: 'Charon',
+    voice2: 'Aoede',
+    sceneCount: '6',
+    musicMood: 'uplifting',
+    musicVol: '0.35',
+    sfxVol: '0.5',
+    transitionMode: '__auto__',
+    aspect: '16:9',
+  },
+  cartoon_shorts: {
+    label: 'Solo Cartoon Shorts (9:16)',
+    visualMode: 'cartoon-story',
+    styleId: 'fast_energetic',
+    voice: 'Puck',
+    sceneCount: '5',
+    musicMood: 'uplifting',
+    musicVol: '0.35',
+    sfxVol: '0.75',
+    transitionMode: 'zoom-reveal',
+    aspect: '9:16',
+  },
+  cartoon_explainer: {
+    label: 'Solo Cartoon Explainer (16:9)',
+    visualMode: 'cartoon-story',
+    styleId: 'storyteller',
+    voice: 'Kore',
+    sceneCount: '6',
+    musicMood: 'uplifting',
+    musicVol: '0.35',
+    sfxVol: '0.5',
+    transitionMode: '__auto__',
+    aspect: '16:9',
+  },
   rathee_explainer: {
     label: 'Explainer Documentary (16:9)',
+    visualMode: 'documentary',
     styleId: 'documentary',
     voice: 'Charon',
     sceneCount: '6',
@@ -89,7 +149,8 @@ const AUTOMATION_PRESETS: Record<string, PresetConfig> = {
     aspect: '16:9',
   },
   shorts_reel: {
-    label: 'YouTube Shorts / Reels (9:16)',
+    label: 'Visual Shorts / Reels (9:16)',
+    visualMode: 'documentary',
     styleId: 'fast_energetic',
     voice: 'Puck',
     sceneCount: '4',
@@ -101,6 +162,7 @@ const AUTOMATION_PRESETS: Record<string, PresetConfig> = {
   },
   history_mystery: {
     label: 'History & Mystery (16:9)',
+    visualMode: 'documentary',
     styleId: 'mystery_detective',
     voice: 'Orus',
     sceneCount: '6',
@@ -112,6 +174,7 @@ const AUTOMATION_PRESETS: Record<string, PresetConfig> = {
   },
   science_space: {
     label: 'Science & Space (16:9)',
+    visualMode: 'documentary',
     styleId: 'teacher_explainer',
     voice: 'Iapetus',
     sceneCount: '6',
@@ -123,6 +186,7 @@ const AUTOMATION_PRESETS: Record<string, PresetConfig> = {
   },
   calm_story: {
     label: 'Reflective Storyteller (16:9)',
+    visualMode: 'documentary',
     styleId: 'storyteller',
     voice: 'Aoede',
     sceneCount: '6',
@@ -169,17 +233,24 @@ function ensureSentenceStop(raw: string): string {
 async function fetchDirectByokStoryboard(opts: {
   apiKey: string;
   mode: 'topic' | 'script';
+  visualMode: AutoVisualMode;
   topic: string;
   scriptText: string;
   targetLang: string;
   sceneCount: number;
   styleHint: string;
 }) {
+  const isCartoon = opts.visualMode === 'cartoon-story' || opts.visualMode === 'cartoon-dialogue';
+  const isDialogue = opts.visualMode === 'cartoon-dialogue';
   const sys = [
-    'You are a world-class YouTube documentary director, scriptwriter, and visual editor.',
+    isDialogue
+      ? 'You are a viral 2-character animated cartoon showrunner (Host and Companion characters discussing topics in snappy, natural turns).'
+      : isCartoon
+        ? 'You are a viral animated YouTube Shorts & 2.5D story director.'
+        : 'You are a world-class YouTube documentary director, scriptwriter, and visual editor.',
     'CRITICAL RULE — STRICT TOPIC FIDELITY: Stay 100% faithful to the user\'s exact topic, premise, script, facts, and angle. Never drift off-topic or pad with generic filler.',
-    'Create original, authentic, non-repetitive educational/documentary video storyboards compliant with YouTube monetization policies.',
-    'For every scene return: sceneTitle, calloutText (2-6 razor-sharp words highlighting the key stat/year/term shown on screen), narrationText (clean spoken text, zero markdown or asterisks), visualQuery (2-5 concrete English stock photo keywords), visualAltHint (descriptive alt text for blind creators), transition (crossfade|slide-left|slide-right|zoom-reveal|dip-black), motion (zoom-in|zoom-out|pan-left|pan-right), sfxCue (whoosh|chime|impact|riser|none).',
+    'Create original, authentic, non-repetitive educational/story video storyboards compliant with 2026/2027 YouTube monetization policies (varied camera angles, real commentary, zero repetitive slideshow loops).',
+    'For every scene return: sceneTitle, calloutText (2-6 razor-sharp words), narrationText (clean spoken text, ZERO speaker labels like "Host:", zero markdown or asterisks), visualQuery (2-5 concrete English keywords), visualAltHint (descriptive alt text for blind creators), transition (crossfade|slide-left|slide-right|zoom-reveal|dip-black), motion (zoom-in|zoom-out|pan-left|pan-right), sfxCue (whoosh|chime|impact|riser|pop|sparkle|boing|none), characterMood (curious|excited|surprised|determined|thinking|happy), companionMood (curious|excited|surprised|determined|thinking|happy), speakerRole (host|companion), cameraShot (wide|medium|close-up|two-shot), settingTheme (sky|city|forest|space|studio|library|neon-lab|ancient-street), propIcon (lightbulb|rocket|coin|book|mic|trophy|clock|shield|chart).',
   ].join('\n');
 
   const langRule =
@@ -189,8 +260,12 @@ async function fetchDirectByokStoryboard(opts: {
 
   const prompt =
     opts.mode === 'script'
-      ? `Split and structure ONLY this user script into ${opts.sceneCount} fast-paced documentary scenes while preserving the user's exact facts and argument. Style: ${opts.styleHint}. ${langRule}\n\nScript:\n${opts.scriptText}`
-      : `Write an absorbing, factual ${opts.sceneCount}-scene documentary script strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Open Scene 1 with a strong hook directly on the topic; keep each scene tight (35-65 words).`;
+      ? `Split and structure ONLY this user script into ${opts.sceneCount} fast-paced ${isDialogue ? '2-character animated dialogue (alternating host and companion speakerRole)' : isCartoon ? 'animated cartoon story' : 'documentary'} scenes while preserving the user's exact facts and argument. Style: ${opts.styleHint}. ${langRule}\n\nScript:\n${opts.scriptText}`
+      : isDialogue
+        ? `Write a snappy ${opts.sceneCount}-scene 2-character animated cartoon dialogue strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Alternate speakerRole naturally between "host" and "companion". Open Scene 1 with a bold 3-second hook, keep turns punchy (22-48 words), vary cameraShot (two-shot, close-up, medium, wide), and match characterMood, companionMood, settingTheme, and propIcon.`
+        : isCartoon
+          ? `Write a high-retention ${opts.sceneCount}-scene animated cartoon story/explainer strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Open Scene 1 with an irresistible 3-second curiosity hook, keep each beat punchy (28-55 words), vary cameraShot, and match characterMood, settingTheme, and propIcon.`
+          : `Write an absorbing, factual ${opts.sceneCount}-scene documentary script strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Open Scene 1 with a strong hook directly on the topic; keep each scene tight (35-65 words).`;
 
   const schema = {
     type: 'OBJECT',
@@ -212,6 +287,12 @@ async function fetchDirectByokStoryboard(opts: {
             transition: { type: 'STRING' },
             motion: { type: 'STRING' },
             sfxCue: { type: 'STRING' },
+            characterMood: { type: 'STRING' },
+            companionMood: { type: 'STRING' },
+            speakerRole: { type: 'STRING' },
+            cameraShot: { type: 'STRING' },
+            settingTheme: { type: 'STRING' },
+            propIcon: { type: 'STRING' },
           },
           required: [
             'sceneTitle',
@@ -222,6 +303,12 @@ async function fetchDirectByokStoryboard(opts: {
             'transition',
             'motion',
             'sfxCue',
+            'characterMood',
+            'companionMood',
+            'speakerRole',
+            'cameraShot',
+            'settingTheme',
+            'propIcon',
           ],
         },
       },
@@ -440,7 +527,7 @@ export interface BatchAudioProgressInfo {
  * Combines all scene scripts into the fewest possible TTS calls (typically 1 single call for 3-8 scenes)
  * with concurrent batch execution, retry backoff, and robust scene-level decomposition fallback.
  */
-async function synthesizeAllScenesSingleBatch(opts: {
+async function synthesizeSceneGroupBatches(opts: {
   scenes: AutomationSceneState[];
   token: string;
   byokKey: string;
@@ -606,6 +693,85 @@ async function synthesizeAllScenesSingleBatch(opts: {
   return out;
 }
 
+/**
+ * Combines scene scripts into minimal TTS calls: 1 call for single-narrator/solo cartoon,
+ * or 2 parallel character-grouped calls (Host + Companion) for 2-character cartoon dialogue.
+ */
+async function synthesizeAllScenesSingleBatch(opts: {
+  scenes: AutomationSceneState[];
+  token: string;
+  byokKey: string;
+  useByok: boolean;
+  model: string;
+  voice: string;
+  voice2?: string;
+  visualMode?: AutoVisualMode;
+  style: string;
+  signal: AbortSignal;
+  onBatchProgress?: (info: BatchAudioProgressInfo) => void;
+}): Promise<Array<{ pcmBytes: Uint8Array; sampleRate: number }>> {
+  const isDualVoice =
+    opts.visualMode === 'cartoon-dialogue' && Boolean(opts.voice2) && opts.voice2 !== opts.voice;
+
+  if (!isDualVoice) {
+    return synthesizeSceneGroupBatches(opts);
+  }
+
+  const hostEntries: Array<{ idx: number; scene: AutomationSceneState }> = [];
+  const compEntries: Array<{ idx: number; scene: AutomationSceneState }> = [];
+  opts.scenes.forEach((sc, idx) => {
+    if (sc.speakerRole === 'companion') compEntries.push({ idx, scene: sc });
+    else hostEntries.push({ idx, scene: sc });
+  });
+
+  if (!hostEntries.length || !compEntries.length) {
+    const activeVoice = compEntries.length ? opts.voice2 || opts.voice : opts.voice;
+    return synthesizeSceneGroupBatches({ ...opts, voice: activeVoice });
+  }
+
+  let hostDone = 0;
+  let compDone = 0;
+  const total = opts.scenes.length;
+  const reportCombined = (info: BatchAudioProgressInfo, role: 'host' | 'companion') => {
+    if (role === 'host') hostDone = info.completedScenes;
+    else compDone = info.completedScenes;
+    const completedScenes = hostDone + compDone;
+    opts.onBatchProgress?.({
+      ...info,
+      completedBatches: (hostDone >= hostEntries.length ? 1 : 0) + (compDone >= compEntries.length ? 1 : 0),
+      totalBatches: 2,
+      completedScenes,
+      totalScenes: total,
+      pct: Math.min(100, Math.max(10, Math.round((completedScenes / Math.max(1, total)) * 100))),
+    });
+  };
+
+  const [hostAudio, compAudio] = await Promise.all([
+    synthesizeSceneGroupBatches({
+      ...opts,
+      scenes: hostEntries.map((e) => e.scene),
+      voice: opts.voice,
+      onBatchProgress: (info) => reportCombined(info, 'host'),
+    }),
+    synthesizeSceneGroupBatches({
+      ...opts,
+      scenes: compEntries.map((e) => e.scene),
+      voice: opts.voice2 || opts.voice,
+      style: `${opts.style ? `${opts.style}. ` : ''}Speak with lively conversational reactions as an expressive animated companion character.`,
+      onBatchProgress: (info) => reportCombined(info, 'companion'),
+    }),
+  ]);
+
+  const combined = new Array<{ pcmBytes: Uint8Array; sampleRate: number }>(total);
+  hostEntries.forEach((entry, i) => {
+    combined[entry.idx] = hostAudio[i];
+  });
+  compEntries.forEach((entry, i) => {
+    combined[entry.idx] = compAudio[i];
+  });
+  return combined;
+}
+
 export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise<void> {
   if (activeUnmount) {
     activeUnmount();
@@ -648,6 +814,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   const discardDraftBtn = document.getElementById('autoDiscardDraftBtn') as HTMLButtonElement | null;
   const presetsBar = document.getElementById('autoPresetsBar');
   const modeSel = document.getElementById('autoInputMode') as HTMLSelectElement | null;
+  const visualModeSel = document.getElementById('autoVisualMode') as HTMLSelectElement | null;
+  const modeHintEl = document.getElementById('autoModeHint');
   const topicWrap = document.getElementById('autoTopicWrap');
   const scriptWrap = document.getElementById('autoScriptWrap');
   const topicInput = document.getElementById('autoTopicInput') as HTMLInputElement | null;
@@ -655,6 +823,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   const langSel = document.getElementById('autoLangSelect') as HTMLSelectElement | null;
   const sceneCountSel = document.getElementById('autoSceneCount') as HTMLSelectElement | null;
   const voiceSel = document.getElementById('autoVoiceSelect') as HTMLSelectElement | null;
+  const voice2Wrap = document.getElementById('autoVoice2Wrap');
+  const voice2Sel = document.getElementById('autoVoice2Select') as HTMLSelectElement | null;
   const modelSel = document.getElementById('autoModelSelect') as HTMLSelectElement | null;
   const speechSpeedSel = document.getElementById('autoSpeechSpeed') as HTMLSelectElement | null;
   const styleMount = document.getElementById('autoStyleComboboxMount');
@@ -689,6 +859,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   const showIntroCardChk = document.getElementById('autoShowIntroCard') as HTMLInputElement | null;
   const showOutroCardChk = document.getElementById('autoShowOutroCard') as HTMLInputElement | null;
   const showCaptionsChk = document.getElementById('autoShowCaptions') as HTMLInputElement | null;
+  const kineticCaptionsChk = document.getElementById('autoKineticCaptions') as HTMLInputElement | null;
   const showLowerThirdsChk = document.getElementById('autoShowLowerThirds') as HTMLInputElement | null;
   const chimeEnabledChk = document.getElementById('autoChimeEnabled') as HTMLInputElement | null;
 
@@ -730,7 +901,16 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       opt.textContent = v;
       voiceSel.appendChild(opt);
     });
-    voiceSel.value = 'Charon';
+    voiceSel.value = 'Puck';
+  }
+  if (voice2Sel && !voice2Sel.options.length) {
+    VOICES.forEach((v) => {
+      const opt = document.createElement('option');
+      opt.value = v;
+      opt.textContent = v;
+      voice2Sel.appendChild(opt);
+    });
+    voice2Sel.value = 'Kore';
   }
   if (modelSel && !modelSel.options.length) {
     MODELS.forEach((m) => {
@@ -740,6 +920,31 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       modelSel.appendChild(opt);
     });
   }
+
+  const getSelectedVisualMode = (): AutoVisualMode => {
+    const raw = visualModeSel?.value;
+    if (raw === 'cartoon-dialogue') return 'cartoon-dialogue';
+    if (raw === 'cartoon-story') return 'cartoon-story';
+    return 'documentary';
+  };
+
+  const syncVisualModeUi = () => {
+    const vm = getSelectedVisualMode();
+    if (voice2Wrap) voice2Wrap.hidden = vm !== 'cartoon-dialogue';
+    if (modeHintEl) {
+      if (vm === 'cartoon-dialogue') {
+        modeHintEl.textContent =
+          '2-Character Cartoon Dialogue: Host & Companion talk back and forth inside painted 2.5D worlds with 2 separate voices, Wide/Medium/Close-Up camera angles, real-time lip-sync & kinetic captions.';
+      } else if (vm === 'cartoon-story') {
+        modeHintEl.textContent =
+          'Solo Animated Cartoon Story: One expressive ink-outlined cartoon host with 2.5D depth worlds, floating props, lip-sync & dynamic camera shots.';
+      } else {
+        modeHintEl.textContent =
+          'Visual Documentary Mode: Multi-cut copyright-free Pixabay, Pexels, Wikimedia, NASA & Openverse photos and moving video B-roll with Ken Burns motion.';
+      }
+    }
+  };
+  syncVisualModeUi();
 
   let selectedStylePrompt = SPEAKING_STYLES.find((s) => s.id === 'documentary')?.prompt || '';
   let comboboxHandle: StyleComboboxHandle | null = null;
@@ -817,11 +1022,13 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   interface AutoDraftPayload {
     savedAt: number;
     mode: string;
+    visualMode: AutoVisualMode;
     topic: string;
     scriptText: string;
     lang: string;
     sceneCount: string;
     voice: string;
+    voice2: string;
     model: string;
     speechSpeed: string;
     stylePrompt: string;
@@ -836,6 +1043,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     showOutroCard: boolean;
     showLowerThirds: boolean;
     showCaptions: boolean;
+    kineticCaptions: boolean;
     chimeEnabled: boolean;
     ytTitle: string;
     ytDesc: string;
@@ -850,25 +1058,28 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       const payload: AutoDraftPayload = {
         savedAt: Date.now(),
         mode: modeSel?.value || 'topic',
+        visualMode: getSelectedVisualMode(),
         topic: topicInput?.value || '',
         scriptText: scriptInput?.value || '',
         lang: langSel?.value || 'Auto',
         sceneCount: sceneCountSel?.value || '6',
-        voice: voiceSel?.value || 'Charon',
+        voice: voiceSel?.value || 'Puck',
+        voice2: voice2Sel?.value || 'Kore',
         model: modelSel?.value || MODELS[0].id,
         speechSpeed: speechSpeedSel?.value || '1',
         stylePrompt: selectedStylePrompt,
         customStyle: customStyleInput?.value || '',
-        musicMood: musicMoodSel?.value || 'documentary',
+        musicMood: musicMoodSel?.value || 'uplifting',
         musicVol: musicVolSel?.value || '0.4',
-        sfxVol: sfxVolSel?.value || '0.5',
+        sfxVol: sfxVolSel?.value || '0.75',
         transitionMode: transitionModeSel?.value || '__auto__',
-        aspect: aspectSel?.value || '16:9',
+        aspect: aspectSel?.value || '9:16',
         includeStockVideo: includeStockVideoChk ? includeStockVideoChk.checked : true,
         showIntroCard: showIntroCardChk ? showIntroCardChk.checked : true,
         showOutroCard: showOutroCardChk ? showOutroCardChk.checked : true,
         showLowerThirds: showLowerThirdsChk ? showLowerThirdsChk.checked : true,
         showCaptions: showCaptionsChk ? showCaptionsChk.checked : true,
+        kineticCaptions: kineticCaptionsChk ? kineticCaptionsChk.checked : true,
         chimeEnabled: chimeEnabledChk ? chimeEnabledChk.checked : true,
         ytTitle: ytTitleInput?.value || '',
         ytDesc: ytDescTextarea?.value || '',
@@ -974,6 +1185,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
   await refreshQuota();
 
+  let lastStockDiagWarnings: string[] = [];
+
   const searchStockForScene = async (sceneId: string, query: string, signal?: AbortSignal) => {
     const target = scenesState.find((s) => s.id === sceneId);
     if (!target || query.trim().length < 2) return;
@@ -984,7 +1197,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       const aspectVal = aspectSel?.value || '16:9';
       const orientation =
         aspectVal === '9:16' ? 'portrait' : aspectVal === '1:1' ? 'square' : 'landscape';
-      const incVid = includeStockVideoChk?.checked ? '1' : '0';
+      const incVid = includeStockVideoChk?.checked && getSelectedVisualMode() === 'documentary' ? '1' : '0';
       const res = await fetch(
         `/api/stock-search?type=image&q=${encodeURIComponent(query.trim())}&orientation=${orientation}&includeVideo=${incVid}`,
         {
@@ -993,7 +1206,16 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         }
       );
       if (res.ok) {
-        const data = (await res.json()) as { items?: StockCandidate[] };
+        const data = (await res.json()) as {
+          items?: StockCandidate[];
+          diagnostics?: Array<{ provider: string; configured: boolean; ok: boolean; status?: number; error?: string }>;
+        };
+        if (Array.isArray(data.diagnostics)) {
+          const errs = data.diagnostics
+            .filter((d) => d.configured && !d.ok)
+            .map((d) => `${d.provider}: ${d.error || `HTTP ${d.status || 'err'}`}`);
+          if (errs.length) lastStockDiagWarnings = [...new Set([...lastStockDiagWarnings, ...errs])];
+        }
         const sc = scenesState.find((s) => s.id === sceneId);
         if (sc) {
           sc.candidates = Array.isArray(data.items) ? data.items : [];
@@ -1115,10 +1337,84 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
                 <label for="sc-sfx-${sc.id}">Sound effect on entry</label>
                 <select id="sc-sfx-${sc.id}" data-field="sfxCue">
                   <option value="whoosh" ${sc.sfxCue === 'whoosh' ? 'selected' : ''}>Soft Whoosh</option>
+                  <option value="pop" ${sc.sfxCue === 'pop' ? 'selected' : ''}>Cartoon Comic Pop</option>
+                  <option value="sparkle" ${sc.sfxCue === 'sparkle' ? 'selected' : ''}>Magic Sparkle</option>
+                  <option value="boing" ${sc.sfxCue === 'boing' ? 'selected' : ''}>Playful Boing</option>
                   <option value="chime" ${sc.sfxCue === 'chime' ? 'selected' : ''}>Warm Chime</option>
                   <option value="impact" ${sc.sfxCue === 'impact' ? 'selected' : ''}>Cinematic Hit</option>
                   <option value="riser" ${sc.sfxCue === 'riser' ? 'selected' : ''}>Suspense Riser</option>
                   <option value="none" ${sc.sfxCue === 'none' ? 'selected' : ''}>No SFX</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="row">
+              <div>
+                <label for="sc-role-${sc.id}">Speaking character (Dialogue mode)</label>
+                <select id="sc-role-${sc.id}" data-field="speakerRole">
+                  <option value="host" ${(sc.speakerRole || 'host') === 'host' ? 'selected' : ''}>Host (Character 1 · Left)</option>
+                  <option value="companion" ${sc.speakerRole === 'companion' ? 'selected' : ''}>Companion (Character 2 · Right)</option>
+                </select>
+              </div>
+              <div>
+                <label for="sc-shot-${sc.id}">2.5D Camera angle</label>
+                <select id="sc-shot-${sc.id}" data-field="cameraShot">
+                  <option value="two-shot" ${(sc.cameraShot || 'two-shot') === 'two-shot' ? 'selected' : ''}>Two-Shot (Both Characters)</option>
+                  <option value="wide" ${sc.cameraShot === 'wide' ? 'selected' : ''}>Wide World View</option>
+                  <option value="medium" ${sc.cameraShot === 'medium' ? 'selected' : ''}>Medium Speaker Framing</option>
+                  <option value="close-up" ${sc.cameraShot === 'close-up' ? 'selected' : ''}>Dramatic Face Close-Up</option>
+                </select>
+              </div>
+              <div>
+                <label for="sc-mood-${sc.id}">Host expression</label>
+                <select id="sc-mood-${sc.id}" data-field="characterMood">
+                  <option value="curious" ${(sc.characterMood || 'curious') === 'curious' ? 'selected' : ''}>Curious</option>
+                  <option value="excited" ${sc.characterMood === 'excited' ? 'selected' : ''}>Excited</option>
+                  <option value="surprised" ${sc.characterMood === 'surprised' ? 'selected' : ''}>Surprised</option>
+                  <option value="determined" ${sc.characterMood === 'determined' ? 'selected' : ''}>Determined</option>
+                  <option value="thinking" ${sc.characterMood === 'thinking' ? 'selected' : ''}>Thinking</option>
+                  <option value="happy" ${sc.characterMood === 'happy' ? 'selected' : ''}>Happy</option>
+                </select>
+              </div>
+              <div>
+                <label for="sc-cmood-${sc.id}">Companion expression</label>
+                <select id="sc-cmood-${sc.id}" data-field="companionMood">
+                  <option value="excited" ${(sc.companionMood || 'excited') === 'excited' ? 'selected' : ''}>Excited</option>
+                  <option value="curious" ${sc.companionMood === 'curious' ? 'selected' : ''}>Curious</option>
+                  <option value="surprised" ${sc.companionMood === 'surprised' ? 'selected' : ''}>Surprised</option>
+                  <option value="thinking" ${sc.companionMood === 'thinking' ? 'selected' : ''}>Thinking</option>
+                  <option value="determined" ${sc.companionMood === 'determined' ? 'selected' : ''}>Determined</option>
+                  <option value="happy" ${sc.companionMood === 'happy' ? 'selected' : ''}>Happy</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="row">
+              <div>
+                <label for="sc-world-${sc.id}">Cartoon backdrop world</label>
+                <select id="sc-world-${sc.id}" data-field="settingTheme">
+                  <option value="studio" ${(sc.settingTheme || 'studio') === 'studio' ? 'selected' : ''}>Studio Desk</option>
+                  <option value="neon-lab" ${sc.settingTheme === 'neon-lab' ? 'selected' : ''}>Neon Future Lab</option>
+                  <option value="ancient-street" ${sc.settingTheme === 'ancient-street' ? 'selected' : ''}>Lantern Heritage Street</option>
+                  <option value="sky" ${sc.settingTheme === 'sky' ? 'selected' : ''}>Daylight Sky</option>
+                  <option value="city" ${sc.settingTheme === 'city' ? 'selected' : ''}>City Skyline</option>
+                  <option value="forest" ${sc.settingTheme === 'forest' ? 'selected' : ''}>Green Valley</option>
+                  <option value="space" ${sc.settingTheme === 'space' ? 'selected' : ''}>Cosmic Space</option>
+                  <option value="library" ${sc.settingTheme === 'library' ? 'selected' : ''}>Warm Library</option>
+                </select>
+              </div>
+              <div>
+                <label for="sc-prop-${sc.id}">Animated floating prop</label>
+                <select id="sc-prop-${sc.id}" data-field="propIcon">
+                  <option value="lightbulb" ${(sc.propIcon || 'lightbulb') === 'lightbulb' ? 'selected' : ''}>Idea Bulb</option>
+                  <option value="rocket" ${sc.propIcon === 'rocket' ? 'selected' : ''}>Rocket</option>
+                  <option value="coin" ${sc.propIcon === 'coin' ? 'selected' : ''}>Gold Coin</option>
+                  <option value="book" ${sc.propIcon === 'book' ? 'selected' : ''}>Open Book</option>
+                  <option value="chart" ${sc.propIcon === 'chart' ? 'selected' : ''}>Growth Chart</option>
+                  <option value="clock" ${sc.propIcon === 'clock' ? 'selected' : ''}>Clock</option>
+                  <option value="trophy" ${sc.propIcon === 'trophy' ? 'selected' : ''}>Trophy</option>
+                  <option value="shield" ${sc.propIcon === 'shield' ? 'selected' : ''}>Shield</option>
+                  <option value="mic" ${sc.propIcon === 'mic' ? 'selected' : ''}>Microphone</option>
                 </select>
               </div>
             </div>
@@ -1146,6 +1442,12 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
           else if (field === 'transition') sc.transition = el.value as SceneTransition;
           else if (field === 'motion') sc.motion = el.value as SceneMotion;
           else if (field === 'sfxCue') sc.sfxCue = el.value as SfxCue;
+          else if (field === 'speakerRole') sc.speakerRole = el.value === 'companion' ? 'companion' : 'host';
+          else if (field === 'cameraShot') sc.cameraShot = el.value;
+          else if (field === 'characterMood') sc.characterMood = el.value;
+          else if (field === 'companionMood') sc.companionMood = el.value;
+          else if (field === 'settingTheme') sc.settingTheme = el.value;
+          else if (field === 'propIcon') sc.propIcon = el.value;
           scheduleDraftSave();
         });
       });
@@ -1196,12 +1498,16 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
               comboboxHandle?.getSelectedOption().id === CUSTOM_STYLE_ID
                 ? customStyleInput?.value.trim() || ''
                 : selectedStylePrompt;
+            const activeVoice =
+              getSelectedVisualMode() === 'cartoon-dialogue' && sc.speakerRole === 'companion'
+                ? voice2Sel?.value || 'Kore'
+                : voiceSel?.value || 'Puck';
             const { pcm, sampleRate } = await synthesizeSceneVoiceWithRetry({
               token,
               byokKey: hooks.getByokKey(),
               useByok: hooks.isByokActive(),
               model: modelSel?.value || MODELS[0].id,
-              voice: voiceSel?.value || 'Charon',
+              voice: activeVoice,
               style: activeStyle,
               text: snippet,
             });
@@ -1244,7 +1550,9 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       b.setAttribute('aria-pressed', String(b === btn));
     });
 
+    if (visualModeSel) visualModeSel.value = preset.visualMode;
     if (voiceSel && VOICES.includes(preset.voice)) voiceSel.value = preset.voice;
+    if (voice2Sel && preset.voice2 && VOICES.includes(preset.voice2)) voice2Sel.value = preset.voice2;
     if (sceneCountSel) sceneCountSel.value = preset.sceneCount;
     if (musicMoodSel) {
       musicMoodSel.value = preset.musicMood;
@@ -1255,6 +1563,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     if (sfxVolSel) sfxVolSel.value = preset.sfxVol;
     if (transitionModeSel) transitionModeSel.value = preset.transitionMode;
     if (aspectSel) aspectSel.value = preset.aspect;
+    syncVisualModeUi();
 
     const matchedStyle = findSpeakingStyleByPromptOrLabel(preset.styleId);
     if (matchedStyle) {
@@ -1306,6 +1615,15 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         if (topicWrap) topicWrap.hidden = d.mode === 'script';
         if (scriptWrap) scriptWrap.hidden = d.mode !== 'script';
       }
+      if (
+        visualModeSel &&
+        (d.visualMode === 'documentary' ||
+          d.visualMode === 'cartoon-story' ||
+          d.visualMode === 'cartoon-dialogue')
+      ) {
+        visualModeSel.value = d.visualMode;
+        syncVisualModeUi();
+      }
       if (topicInput && typeof d.topic === 'string') topicInput.value = d.topic;
       if (scriptInput && typeof d.scriptText === 'string') scriptInput.value = d.scriptText;
       if (langSel && d.lang) langSel.value = d.lang;
@@ -1315,6 +1633,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         }
       }
       if (voiceSel && d.voice && VOICES.includes(d.voice)) voiceSel.value = d.voice;
+      if (voice2Sel && d.voice2 && VOICES.includes(d.voice2)) voice2Sel.value = d.voice2;
       if (modelSel && d.model) modelSel.value = d.model;
       if (speechSpeedSel && d.speechSpeed) speechSpeedSel.value = d.speechSpeed;
       if (d.stylePrompt) {
@@ -1341,6 +1660,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       if (showOutroCardChk && typeof d.showOutroCard === 'boolean') showOutroCardChk.checked = d.showOutroCard;
       if (showLowerThirdsChk && typeof d.showLowerThirds === 'boolean') showLowerThirdsChk.checked = d.showLowerThirds;
       if (showCaptionsChk && typeof d.showCaptions === 'boolean') showCaptionsChk.checked = d.showCaptions;
+      if (kineticCaptionsChk && typeof d.kineticCaptions === 'boolean') kineticCaptionsChk.checked = d.kineticCaptions;
       if (chimeEnabledChk && typeof d.chimeEnabled === 'boolean') chimeEnabledChk.checked = d.chimeEnabled;
       if (ytTitleInput && typeof d.ytTitle === 'string') ytTitleInput.value = d.ytTitle;
       if (ytDescTextarea && typeof d.ytDesc === 'string') ytDescTextarea.value = d.ytDesc;
@@ -1367,11 +1687,13 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
   const draftTrackedEls: Array<HTMLElement | null> = [
     modeSel,
+    visualModeSel,
     topicInput,
     scriptInput,
     langSel,
     sceneCountSel,
     voiceSel,
+    voice2Sel,
     modelSel,
     speechSpeedSel,
     customStyleInput,
@@ -1385,6 +1707,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     showOutroCardChk,
     showLowerThirdsChk,
     showCaptionsChk,
+    kineticCaptionsChk,
     chimeEnabledChk,
     ytTitleInput,
     ytDescTextarea,
@@ -1393,6 +1716,10 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     if (!el) return;
     const evt = el.tagName === 'INPUT' && (el as HTMLInputElement).type === 'text' ? 'input' : el.tagName === 'TEXTAREA' ? 'input' : 'change';
     el.addEventListener(evt, scheduleDraftSave);
+  });
+
+  visualModeSel?.addEventListener('change', () => {
+    syncVisualModeUi();
   });
 
   modeSel?.addEventListener('change', () => {
@@ -1497,16 +1824,25 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     if (!validated) throw new Error('Input required.');
 
     const activeStyleLabel = comboboxHandle?.getSelectedOption().label || 'Documentary';
+    const visualMode = getSelectedVisualMode();
+    const isCartoonMode = visualMode === 'cartoon-story' || visualMode === 'cartoon-dialogue';
     const sceneCount = Number(sceneCountSel?.value) || 6;
     const targetLang = langSel?.value || 'Auto';
     const forcedTrans = transitionModeSel?.value || '__auto__';
+    lastStockDiagWarnings = [];
 
     setStepState('plan', 'active', 'Writing…');
     if (renderProgress) {
       renderProgress.hidden = false;
       renderProgress.value = 6;
     }
-    announceMilestone('Step 1 of 5: Writing documentary script, callout cards & pacing…');
+    announceMilestone(
+      visualMode === 'cartoon-dialogue'
+        ? 'Step 1 of 5: Writing 2-character cartoon dialogue, camera angles & moods…'
+        : visualMode === 'cartoon-story'
+          ? 'Step 1 of 5: Writing animated cartoon story beats, character moods & pacing…'
+          : 'Step 1 of 5: Writing documentary script, callout cards & pacing…'
+    );
 
     let plan: {
       videoTitle: string;
@@ -1521,6 +1857,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         plan = await fetchDirectByokStoryboard({
           apiKey: hooks.getByokKey(),
           mode: validated.mode,
+          visualMode,
           topic: validated.topic,
           scriptText: validated.scriptText,
           targetLang,
@@ -1538,6 +1875,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
           },
           body: JSON.stringify({
             mode: validated.mode,
+            visualMode,
             topic: validated.topic,
             scriptText: validated.scriptText,
             targetLang,
@@ -1578,6 +1916,11 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       )
         ? (s.transition as SceneTransition)
         : 'crossfade';
+      const rawRole = (s.speakerRole || '').toLowerCase();
+      const speakerRole: 'host' | 'companion' =
+        rawRole === 'companion' || (visualMode === 'cartoon-dialogue' && rawRole !== 'host' && idx % 2 === 1)
+          ? 'companion'
+          : 'host';
       return {
         id: makeSceneId(),
         sceneTitle: s.sceneTitle || `Scene ${idx + 1}`,
@@ -1590,7 +1933,26 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         motion: (['zoom-in', 'zoom-out', 'pan-left', 'pan-right'].includes(s.motion)
           ? s.motion
           : 'zoom-in') as SceneMotion,
-        sfxCue: (['whoosh', 'chime', 'impact', 'riser', 'none'].includes(s.sfxCue) ? s.sfxCue : 'whoosh') as SfxCue,
+        sfxCue: ([
+          'whoosh',
+          'chime',
+          'impact',
+          'riser',
+          'pop',
+          'sparkle',
+          'boing',
+          'none',
+        ].includes(s.sfxCue)
+          ? s.sfxCue
+          : isCartoonMode
+            ? 'pop'
+            : 'whoosh') as SfxCue,
+        speakerRole,
+        cameraShot: s.cameraShot || (visualMode === 'cartoon-dialogue' ? 'two-shot' : 'medium'),
+        characterMood: s.characterMood || 'curious',
+        companionMood: s.companionMood || 'excited',
+        settingTheme: s.settingTheme || 'studio',
+        propIcon: s.propIcon || 'lightbulb',
         candidates: [],
         selectedCandidateIdx: 0,
         searching: true,
@@ -1603,7 +1965,9 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     renderScenes();
 
     announceMilestone(
-      `Step 2 of 5: Auto-matching copyright-free Wikimedia, NASA & Openverse visuals for ${scenesState.length} scenes…`
+      isCartoonMode
+        ? `Step 2 of 5: Setting up 2.5D animated cartoon worlds & camera rig for ${scenesState.length} scenes…`
+        : `Step 2 of 5: Auto-matching copyright-free Pixabay, Wikimedia, NASA & Openverse visuals for ${scenesState.length} scenes…`
     );
     await Promise.all(scenesState.map((sc) => searchStockForScene(sc.id, sc.visualQuery, signal)));
 
@@ -1613,7 +1977,16 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     }
 
     const matchedCount = scenesState.filter((s) => s.candidates.length > 0).length;
-    setStepState('media', 'done', `${matchedCount}/${scenesState.length} matched`);
+    setStepState(
+      'media',
+      'done',
+      isCartoonMode
+        ? `${scenesState.length} cartoon beats`
+        : `${matchedCount}/${scenesState.length} matched`
+    );
+    if (lastStockDiagWarnings.length && planStatus) {
+      planStatus.textContent = `Stock API notice (${lastStockDiagWarnings.join('; ')}) — Openverse/Wikimedia/NASA covered remaining scenes.`;
+    }
     persistDraftNow();
   };
 
@@ -1623,19 +1996,23 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       throw new Error('Add narration text to at least one scene before rendering.');
     }
 
+    const visualMode = getSelectedVisualMode();
+    const isCartoonMode = visualMode === 'cartoon-story' || visualMode === 'cartoon-dialogue';
     const activeStyle =
       comboboxHandle?.getSelectedOption().id === CUSTOM_STYLE_ID
         ? customStyleInput?.value.trim() || ''
         : selectedStylePrompt;
-    const voice = voiceSel?.value || 'Charon';
+    const voice = voiceSel?.value || 'Puck';
+    const voice2 = voice2Sel?.value || 'Kore';
     const model = modelSel?.value || MODELS[0].id;
     const speechSpeed = Number(speechSpeedSel?.value || '1');
-    const aspect = (aspectSel?.value || '16:9') as VideoAspect;
-    const moodVal = musicMoodSel?.value || 'documentary';
+    const aspect = (aspectSel?.value || '9:16') as VideoAspect;
+    const moodVal = musicMoodSel?.value || 'uplifting';
     const musicVol = Number(musicVolSel?.value ?? '0.4');
-    const sfxVol = Number(sfxVolSel?.value ?? '0.5');
+    const sfxVol = Number(sfxVolSel?.value ?? '0.75');
     const showLt = showLowerThirdsChk ? showLowerThirdsChk.checked : true;
     const showCap = showCaptionsChk ? showCaptionsChk.checked : true;
+    const kineticCap = kineticCaptionsChk ? kineticCaptionsChk.checked : true;
     const showIntro = showIntroCardChk ? showIntroCardChk.checked : true;
     const showOutro = showOutroCardChk ? showOutroCardChk.checked : true;
     const forcedTrans = transitionModeSel?.value || '__auto__';
@@ -1646,7 +2023,9 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       renderProgress.value = 30;
     }
     announceMilestone(
-      `Step 3 of 5: Generating expressive voiceover for all ${validScenes.length} scenes…`
+      visualMode === 'cartoon-dialogue'
+        ? `Step 3 of 5: Generating dual Host (${voice}) & Companion (${voice2}) cartoon voices for ${validScenes.length} scenes…`
+        : `Step 3 of 5: Generating expressive voiceover for all ${validScenes.length} scenes…`
     );
 
     const token = await user.getIdToken();
@@ -1659,6 +2038,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         useByok: hooks.isByokActive(),
         model,
         voice,
+        voice2,
+        visualMode,
         style: activeStyle,
         signal,
         onBatchProgress: (info) => {
@@ -1714,10 +2095,12 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       return {
         pcmBytes: perSceneAudio[i].pcmBytes,
         sampleRate: perSceneAudio[i].sampleRate,
-        pauseAfterSec: i === validScenes.length - 1 ? 0.6 : 0.45,
+        pauseAfterSec: i === validScenes.length - 1 ? 0.6 : 0.42,
         sfxCue: scItem.sfxCue,
         hasCallout: showLt && scItem.calloutText.trim().length > 0,
-        hasSecondaryCutaway: extraImgCands.length > 0,
+        hasSecondaryCutaway: !isCartoonMode && extraImgCands.length > 0,
+        hasSpeakerSwitch:
+          visualMode === 'cartoon-dialogue' && i > 0 && validScenes[i - 1].speakerRole !== scItem.speakerRole,
       };
     });
 
@@ -1753,7 +2136,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       const imageCandidates = sc.candidates.filter((c) => c.type === 'image');
       const secondaryCand =
         imageCandidates.find((c) => c !== chosen) || (imageCandidates.length > 1 ? imageCandidates[1] : null);
-      const isChosenVideo = chosen?.type === 'video';
+      const isChosenVideo = !isCartoonMode && chosen?.type === 'video';
       if (isChosenVideo) videoClipsUsed++;
 
       return {
@@ -1767,6 +2150,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         speechEndSec: tm.speechEndSec,
         transition: forcedTrans !== '__auto__' ? (forcedTrans as SceneTransition) : sc.transition,
         motion: sc.motion,
+        sfxCue: sc.sfxCue,
         videoSourceUrl: isChosenVideo ? chosen.proxyMediaUrl : undefined,
         imageSourceUrl:
           chosen?.type === 'image'
@@ -1774,6 +2158,12 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
             : chosen?.proxyThumbUrl || imageCandidates[0]?.proxyMediaUrl || undefined,
         secondaryImageSourceUrl: secondaryCand?.proxyMediaUrl || undefined,
         visualAltHint: chosen?.altText || sc.visualAltHint,
+        speakerRole: sc.speakerRole || 'host',
+        cameraShot: sc.cameraShot || (visualMode === 'cartoon-dialogue' ? 'two-shot' : 'medium'),
+        characterMood: sc.characterMood || 'curious',
+        companionMood: sc.companionMood || 'excited',
+        settingTheme: sc.settingTheme || 'studio',
+        propIcon: sc.propIcon || 'lightbulb',
       };
     });
 
@@ -1788,11 +2178,13 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     let rendered;
     try {
       rendered = await renderAutomatedDocumentaryVideo({
-        title: ytTitleInput?.value.trim() || topicInput?.value.trim() || 'Voice Studio Documentary',
+        title: ytTitleInput?.value.trim() || topicInput?.value.trim() || 'Voice Studio Video',
         aspect,
+        visualMode,
         scenes: renderScenesPayload,
         audioBuffer: mixed.buffer,
         showCaptions: showCap,
+        kineticCaptions: kineticCap,
         showLowerThirds: showLt,
         showIntroTitle: showIntro,
         showOutroCard: showOutro,
@@ -1824,7 +2216,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     if (previewVideo) previewVideo.src = activeVideoUrl;
     if (previewAudio) previewAudio.src = activeAudioUrl;
 
-    // Generate matching HD YouTube Thumbnail (.PNG) from the first available scene image
+    // Generate matching HD YouTube Thumbnail (.PNG)
     const docTitle = ytTitleInput?.value.trim() || topicInput?.value.trim() || 'Voice Studio Documentary';
     let thumbBgUrl: string | undefined;
     for (const sc of validScenes) {
@@ -1850,6 +2242,10 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         calloutText: validScenes[0]?.calloutText || '',
         imageUrl: thumbBgUrl,
         aspect,
+        visualMode,
+        characterMood: validScenes[0]?.characterMood,
+        settingTheme: validScenes[0]?.settingTheme,
+        propIcon: validScenes[0]?.propIcon,
       });
       activeThumbUrl = URL.createObjectURL(lastThumbBlob);
       if (thumbPreview) thumbPreview.src = activeThumbUrl;
@@ -1905,11 +2301,19 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
           : effectiveMood === 'none'
             ? 'Original voice + procedural SFX (0% Content ID risk)'
             : 'Original voice + procedural soundtrack & SFX (0% Content ID risk)';
+      const modeSummary =
+        visualMode === 'cartoon-dialogue'
+          ? '2-Character Cartoon Dialogue (Dual Voices + 2.5D Camera)'
+          : visualMode === 'cartoon-story'
+            ? 'Animated 2.5D Cartoon Story (Lip-Sync)'
+            : 'Visual Documentary';
       const summaryLines = [
-        `Format & Pacing: ${aspect} ${rendered.ext.toUpperCase()} · ${Math.round(mixed.totalDurationSec)}s (${rendered.engine === 'webcodecs-mp4' ? 'WebCodecs MP4' : 'Browser Recorder'}) at ${speechSpeed}× speech speed`,
-        `Visual Matching: ${matchedVisualCount}/${validScenes.length} scenes matched to copyright-free stock (${videoClipsUsed} moving video clip${videoClipsUsed === 1 ? '' : 's'})`,
+        `Format & Pacing: ${aspect} ${rendered.ext.toUpperCase()} · ${modeSummary} · ${Math.round(mixed.totalDurationSec)}s (${rendered.engine === 'webcodecs-mp4' ? 'WebCodecs MP4' : 'Browser Recorder'}) at ${speechSpeed}× speech speed`,
+        isCartoonMode
+          ? `Visuals & YPP Safety: Original 2.5D animated worlds, multi-shot camera framing (Wide/Medium/Close-Up) & lip-sync across ${validScenes.length} scenes`
+          : `Visual Matching: ${matchedVisualCount}/${validScenes.length} scenes matched to copyright-free stock (${videoClipsUsed} moving video clip${videoClipsUsed === 1 ? '' : 's'})`,
         `Audio & Licensing: ${audioSummary}, auto-ducked & broadcast normalized`,
-        `YouTube Pack Ready: ${showCap ? 'Burned-in captions + ' : ''}.SRT/.VTT files, ${lastThumbBlob ? 'HD .PNG thumbnail, ' : ''}${showOutro ? 'closing Subscribe & Credits outro, ' : ''}timestamps & credits ready`,
+        `YouTube Pack Ready: ${showCap ? (kineticCap ? 'Kinetic highlighted captions + ' : 'Burned-in captions + ') : ''}.SRT/.VTT files, ${lastThumbBlob ? 'HD .PNG thumbnail, ' : ''}${showOutro ? 'closing Subscribe & Credits outro, ' : ''}timestamps & credits ready`,
       ];
       qualityChecklist.innerHTML = summaryLines.map((line) => `<li>${esc(line)}</li>`).join('');
     }
@@ -2015,6 +2419,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
           }, []);
 
     const forcedTrans = transitionModeSel?.value || '__auto__';
+    const vm = getSelectedVisualMode();
     scenesState = pieces.slice(0, maxAllowedScenes).map((text, idx) => ({
       id: makeSceneId(),
       sceneTitle: `Chapter ${idx + 1}`,
@@ -2024,7 +2429,13 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       visualAltHint: `Visual background for Chapter ${idx + 1}`,
       transition: (forcedTrans !== '__auto__' ? forcedTrans : 'crossfade') as SceneTransition,
       motion: idx % 2 === 0 ? 'zoom-in' : 'pan-right',
-      sfxCue: idx === 0 ? 'chime' : 'whoosh',
+      sfxCue: idx === 0 ? 'chime' : vm !== 'documentary' ? 'pop' : 'whoosh',
+      speakerRole: vm === 'cartoon-dialogue' && idx % 2 === 1 ? 'companion' : 'host',
+      cameraShot: vm === 'cartoon-dialogue' ? (idx === 0 ? 'two-shot' : idx % 3 === 1 ? 'close-up' : 'medium') : 'medium',
+      characterMood: 'curious',
+      companionMood: 'excited',
+      settingTheme: 'studio',
+      propIcon: 'lightbulb',
       candidates: [],
       selectedCandidateIdx: 0,
       searching: true,
@@ -2045,16 +2456,24 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
   addSceneBtn?.addEventListener('click', () => {
     if (scenesState.length >= 20) return;
+    const vm = getSelectedVisualMode();
+    const nextIdx = scenesState.length;
     scenesState.push({
       id: makeSceneId(),
-      sceneTitle: `Scene ${scenesState.length + 1}`,
+      sceneTitle: `Scene ${nextIdx + 1}`,
       calloutText: '',
       narrationText: '',
       visualQuery: 'documentary background light',
       visualAltHint: 'Additional scene visual',
       transition: 'crossfade',
       motion: 'zoom-in',
-      sfxCue: 'whoosh',
+      sfxCue: vm !== 'documentary' ? 'pop' : 'whoosh',
+      speakerRole: vm === 'cartoon-dialogue' && nextIdx % 2 === 1 ? 'companion' : 'host',
+      cameraShot: vm === 'cartoon-dialogue' ? 'medium' : 'wide',
+      characterMood: 'curious',
+      companionMood: 'excited',
+      settingTheme: 'studio',
+      propIcon: 'lightbulb',
       candidates: [],
       selectedCandidateIdx: 0,
       searching: false,

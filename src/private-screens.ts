@@ -407,6 +407,10 @@ export const ADMIN_PANEL_HTML = `
           <input id="adminCfgFreesoundKey" type="password" autocomplete="off" spellcheck="false" placeholder="Optional Freesound key">
         </div>
       </div>
+      <div class="btn-group">
+        <button id="adminTestStockBtn" type="button" class="sec">Test Stock Keys Now (Pixabay / Pexels / Freesound)</button>
+      </div>
+      <p id="adminStockTestResult" class="hint" role="status" aria-live="polite"></p>
     </details>
 
     <div class="btn-group">

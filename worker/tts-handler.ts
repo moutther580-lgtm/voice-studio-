@@ -16,7 +16,7 @@ import {
   type ServiceAccountCreds,
   type WalletSnapshot,
 } from './firestore-admin.js';
-import { proxyAllowlistedMedia, searchCopyrightFreeStock } from './stock-media.js';
+import { proxyAllowlistedMedia, searchCopyrightFreeStock, testStockProviderKeys } from './stock-media.js';
 
 export const DAILY_LIVE_FREE_SECONDS = 600;
 const GLOBAL_DAILY_LIVE_SECONDS = 120_000;
@@ -341,13 +341,45 @@ export function cleanApiKeyCandidate(raw?: string): string {
 }
 
 function resolveEnvGeminiKey(env: WorkerEnv): string {
+  const procKey =
+    typeof process !== 'undefined' && process.env
+      ? process.env.GEMINI_API_KEY ||
+        process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+        process.env.GOOGLE_API_KEY ||
+        process.env.GEMINI_KEY ||
+        ''
+      : '';
   return cleanApiKeyCandidate(
     env.GEMINI_API_KEY ||
       env.GOOGLE_GENERATIVE_AI_API_KEY ||
       env.GOOGLE_API_KEY ||
       env.GEMINI_KEY ||
-      ''
+      procKey
   );
+}
+
+function cleanStockKey(raw?: string): string {
+  const k = String(raw || '').trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!k || k === 'MY_KEY' || k.startsWith('YOUR_') || k.startsWith('MY_') || k.length < 6) {
+    return '';
+  }
+  return k;
+}
+
+function maskStockKey(raw?: string): string {
+  const k = cleanStockKey(raw);
+  if (!k) return '';
+  if (k.length <= 10) return `${k.slice(0, 2)}••••${k.slice(-2)}`;
+  return `${k.slice(0, 6)}••••${k.slice(-4)}`;
+}
+
+function resolveEnvStockKey(
+  env: WorkerEnv,
+  field: 'PIXABAY_API_KEY' | 'PEXELS_API_KEY' | 'FREESOUND_API_KEY'
+): string {
+  const fromProc =
+    typeof process !== 'undefined' && process.env ? process.env[field] || '' : '';
+  return cleanStockKey(env[field] || fromProc);
 }
 
 function maskSecretKey(raw: string): string {
@@ -423,9 +455,9 @@ async function loadEffectiveRuntime(env: WorkerEnv, forceRefresh = false): Promi
         ...defaultRuntime,
         ...loaded,
         geminiApiKey: cleanApiKeyCandidate(loaded.geminiApiKey),
-        pixabayApiKey: strField(loaded.pixabayApiKey).trim(),
-        pexelsApiKey: strField(loaded.pexelsApiKey).trim(),
-        freesoundApiKey: strField(loaded.freesoundApiKey).trim(),
+        pixabayApiKey: cleanStockKey(loaded.pixabayApiKey),
+        pexelsApiKey: cleanStockKey(loaded.pexelsApiKey),
+        freesoundApiKey: cleanStockKey(loaded.freesoundApiKey),
       };
       cachedRuntimeConfig = runtime;
       cachedRuntimeFetchedAt = Date.now();
@@ -1032,9 +1064,9 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       orientation,
       includeVideo,
       keys: {
-        pixabayApiKey: eff.runtime.pixabayApiKey || strField(env.PIXABAY_API_KEY).trim(),
-        pexelsApiKey: eff.runtime.pexelsApiKey || strField(env.PEXELS_API_KEY).trim(),
-        freesoundApiKey: eff.runtime.freesoundApiKey || strField(env.FREESOUND_API_KEY).trim(),
+        pixabayApiKey: cleanStockKey(eff.runtime.pixabayApiKey) || resolveEnvStockKey(env, 'PIXABAY_API_KEY'),
+        pexelsApiKey: cleanStockKey(eff.runtime.pexelsApiKey) || resolveEnvStockKey(env, 'PEXELS_API_KEY'),
+        freesoundApiKey: cleanStockKey(eff.runtime.freesoundApiKey) || resolveEnvStockKey(env, 'FREESOUND_API_KEY'),
       },
     });
     return json({ ok: true, ...result });
@@ -1069,9 +1101,9 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         keySource: fresh.keySource,
         adminKeyMasked: maskSecretKey(fresh.runtime.geminiApiKey),
         envKeyMasked: maskSecretKey(fresh.envApiKey),
-        pixabayKeyMasked: maskSecretKey(fresh.runtime.pixabayApiKey || strField(env.PIXABAY_API_KEY)),
-        pexelsKeyMasked: maskSecretKey(fresh.runtime.pexelsApiKey || strField(env.PEXELS_API_KEY)),
-        freesoundKeyMasked: maskSecretKey(fresh.runtime.freesoundApiKey || strField(env.FREESOUND_API_KEY)),
+        pixabayKeyMasked: maskStockKey(cleanStockKey(fresh.runtime.pixabayApiKey) || resolveEnvStockKey(env, 'PIXABAY_API_KEY')),
+        pexelsKeyMasked: maskStockKey(cleanStockKey(fresh.runtime.pexelsApiKey) || resolveEnvStockKey(env, 'PEXELS_API_KEY')),
+        freesoundKeyMasked: maskStockKey(cleanStockKey(fresh.runtime.freesoundApiKey) || resolveEnvStockKey(env, 'FREESOUND_API_KEY')),
         dailyFreeCharLimit: fresh.runtime.dailyFreeCharLimit,
         globalDailyFreeChars: fresh.runtime.globalDailyFreeChars,
         maintenanceMode: fresh.runtime.maintenanceMode,
@@ -1125,6 +1157,11 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         keyToPush: string;
         dailyFreeCharLimit: number;
         globalDailyFreeChars: number;
+        dailyFreeAutoVideos?: number;
+        maxAutoScenes?: number;
+        pixabayApiKey?: string;
+        pexelsApiKey?: string;
+        freesoundApiKey?: string;
       }): Promise<{
         ok: boolean;
         error?: string;
@@ -1163,10 +1200,27 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const teamQuery = opts.teamId ? `&teamId=${encodeURIComponent(opts.teamId)}` : '';
         const endpoint = `https://api.vercel.com/v10/projects/${encodeURIComponent(opts.project)}/env?upsert=true${teamQuery}`;
         const varsToPush: Array<{ key: string; value: string; type: 'encrypted' | 'plain' }> = [
-          { key: 'GEMINI_API_KEY', value: opts.keyToPush, type: 'encrypted' },
           { key: 'DAILY_FREE_CHAR_LIMIT', value: String(opts.dailyFreeCharLimit), type: 'plain' },
           { key: 'GLOBAL_DAILY_FREE_CHARS', value: String(opts.globalDailyFreeChars), type: 'plain' },
         ];
+        if (opts.keyToPush) {
+          varsToPush.push({ key: 'GEMINI_API_KEY', value: opts.keyToPush, type: 'encrypted' });
+        }
+        if (typeof opts.dailyFreeAutoVideos === 'number') {
+          varsToPush.push({ key: 'DAILY_FREE_AUTO_VIDEOS', value: String(opts.dailyFreeAutoVideos), type: 'plain' });
+        }
+        if (typeof opts.maxAutoScenes === 'number') {
+          varsToPush.push({ key: 'MAX_AUTO_SCENES', value: String(opts.maxAutoScenes), type: 'plain' });
+        }
+        if (opts.pixabayApiKey) {
+          varsToPush.push({ key: 'PIXABAY_API_KEY', value: opts.pixabayApiKey, type: 'encrypted' });
+        }
+        if (opts.pexelsApiKey) {
+          varsToPush.push({ key: 'PEXELS_API_KEY', value: opts.pexelsApiKey, type: 'encrypted' });
+        }
+        if (opts.freesoundApiKey) {
+          varsToPush.push({ key: 'FREESOUND_API_KEY', value: opts.freesoundApiKey, type: 'encrypted' });
+        }
 
         let connectionSavedToVercel = false;
         if (opts.persistConnection && opts.token && opts.project) {
@@ -1298,6 +1352,28 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         }
       }
 
+      if (action === 'test_stock_keys') {
+        const current = await loadEffectiveRuntime(env, true);
+        const pixabayApiKey =
+          cleanStockKey(strField(body.pixabayApiKey)) ||
+          cleanStockKey(current.runtime.pixabayApiKey) ||
+          resolveEnvStockKey(env, 'PIXABAY_API_KEY');
+        const pexelsApiKey =
+          cleanStockKey(strField(body.pexelsApiKey)) ||
+          cleanStockKey(current.runtime.pexelsApiKey) ||
+          resolveEnvStockKey(env, 'PEXELS_API_KEY');
+        const freesoundApiKey =
+          cleanStockKey(strField(body.freesoundApiKey)) ||
+          cleanStockKey(current.runtime.freesoundApiKey) ||
+          resolveEnvStockKey(env, 'FREESOUND_API_KEY');
+        const results = await testStockProviderKeys({
+          pixabayApiKey,
+          pexelsApiKey,
+          freesoundApiKey,
+        });
+        return json({ ok: true, results });
+      }
+
       if (action === 'push_vercel_env') {
         const current = await loadEffectiveRuntime(env, true);
         const suppliedToken = strField(body.vercelToken).trim();
@@ -1309,6 +1385,18 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const teamId = strField(body.vercelTeamId).trim() || String(env.VERCEL_TEAM_ID || '').trim();
         const deployHookUrl = strField(body.deployHookUrl).trim() || String(env.VERCEL_DEPLOY_HOOK_URL || '').trim();
         const keyToPush = cleanApiKeyCandidate(strField(body.geminiApiKey)) || current.effectiveApiKey;
+        const pixabayToPush =
+          cleanStockKey(strField(body.pixabayApiKey)) ||
+          cleanStockKey(current.runtime.pixabayApiKey) ||
+          resolveEnvStockKey(env, 'PIXABAY_API_KEY');
+        const pexelsToPush =
+          cleanStockKey(strField(body.pexelsApiKey)) ||
+          cleanStockKey(current.runtime.pexelsApiKey) ||
+          resolveEnvStockKey(env, 'PEXELS_API_KEY');
+        const freesoundToPush =
+          cleanStockKey(strField(body.freesoundApiKey)) ||
+          cleanStockKey(current.runtime.freesoundApiKey) ||
+          resolveEnvStockKey(env, 'FREESOUND_API_KEY');
         const dailyFreeCharLimit = Math.max(
           0,
           Math.min(1_000_000, Number(body.dailyFreeCharLimit ?? current.runtime.dailyFreeCharLimit) || 3000)
@@ -1327,8 +1415,8 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
             400
           );
         }
-        if (!keyToPush) {
-          return json({ error: 'Enter a valid Gemini API key above before pushing to Vercel.' }, 400);
+        if (!keyToPush && !pixabayToPush && !pexelsToPush && !freesoundToPush) {
+          return json({ error: 'Enter at least one API key before pushing to Vercel.' }, 400);
         }
 
         const pushed = await executeVercelPush({
@@ -1340,6 +1428,11 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           keyToPush,
           dailyFreeCharLimit,
           globalDailyFreeChars,
+          dailyFreeAutoVideos: current.runtime.dailyFreeAutoVideos,
+          maxAutoScenes: current.runtime.maxAutoScenes,
+          pixabayApiKey: pixabayToPush,
+          pexelsApiKey: pexelsToPush,
+          freesoundApiKey: freesoundToPush,
         });
 
         if (!pushed.ok) {
@@ -1349,6 +1442,9 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const updatedLive: ServerRuntimeConfig = {
           ...current.runtime,
           geminiApiKey: keyToPush,
+          pixabayApiKey: pixabayToPush,
+          pexelsApiKey: pexelsToPush,
+          freesoundApiKey: freesoundToPush,
           dailyFreeCharLimit,
           globalDailyFreeChars,
           updatedBy: adminOrErr.email,
@@ -1371,9 +1467,12 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           redeployTriggered: pushed.redeployTriggered,
           vercelEnvConfigured: Boolean(env.VERCEL_API_TOKEN && env.VERCEL_PROJECT_ID) || pushed.connectionSavedToVercel,
           maskedKey: maskSecretKey(keyToPush),
+          pixabayKeyMasked: maskStockKey(pixabayToPush),
+          pexelsKeyMasked: maskStockKey(pexelsToPush),
+          freesoundKeyMasked: maskStockKey(freesoundToPush),
           message: pushed.redeployTriggered
-            ? `Pushed GEMINI_API_KEY & limits to Vercel (${project}) and started a live production redeploy automatically.`
-            : `Pushed GEMINI_API_KEY & limits to Vercel (${project}). Live key is active now.`,
+            ? `Pushed keys & limits to Vercel (${project}) and started a live production redeploy automatically.`
+            : `Pushed keys & limits to Vercel (${project}). Live configuration is active now.`,
         });
       }
 
@@ -1392,16 +1491,16 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
 
         const nextPixabay =
           typeof body.pixabayApiKey === 'string' && body.pixabayApiKey !== '__KEEP__'
-            ? body.pixabayApiKey.trim().slice(0, 256)
-            : current.runtime.pixabayApiKey || '';
+            ? cleanStockKey(body.pixabayApiKey).slice(0, 256)
+            : cleanStockKey(current.runtime.pixabayApiKey);
         const nextPexels =
           typeof body.pexelsApiKey === 'string' && body.pexelsApiKey !== '__KEEP__'
-            ? body.pexelsApiKey.trim().slice(0, 256)
-            : current.runtime.pexelsApiKey || '';
+            ? cleanStockKey(body.pexelsApiKey).slice(0, 256)
+            : cleanStockKey(current.runtime.pexelsApiKey);
         const nextFreesound =
           typeof body.freesoundApiKey === 'string' && body.freesoundApiKey !== '__KEEP__'
-            ? body.freesoundApiKey.trim().slice(0, 256)
-            : current.runtime.freesoundApiKey || '';
+            ? cleanStockKey(body.freesoundApiKey).slice(0, 256)
+            : cleanStockKey(current.runtime.freesoundApiKey);
 
         const parsedAutoVideos = Number(body.dailyFreeAutoVideos);
         const nextDailyFreeAutoVideos = Number.isFinite(parsedAutoVideos)
@@ -1478,8 +1577,17 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const vTeam = strField(body.vercelTeamId).trim() || String(env.VERCEL_TEAM_ID || '').trim();
         const vHook = strField(body.deployHookUrl).trim() || String(env.VERCEL_DEPLOY_HOOK_URL || '').trim();
         const keyToPushToVercel = nextConfig.geminiApiKey || resolveEnvGeminiKey(env);
+        const pixabayToPush = nextConfig.pixabayApiKey || resolveEnvStockKey(env, 'PIXABAY_API_KEY');
+        const pexelsToPush = nextConfig.pexelsApiKey || resolveEnvStockKey(env, 'PEXELS_API_KEY');
+        const freesoundToPush = nextConfig.freesoundApiKey || resolveEnvStockKey(env, 'FREESOUND_API_KEY');
 
-        if (body.pushToVercel !== false && !body.clearApiKey && vToken && vProject && keyToPushToVercel) {
+        if (
+          body.pushToVercel !== false &&
+          !body.clearApiKey &&
+          vToken &&
+          vProject &&
+          (keyToPushToVercel || pixabayToPush || pexelsToPush || freesoundToPush)
+        ) {
           const pushRes = await executeVercelPush({
             token: vToken,
             project: vProject,
@@ -1489,6 +1597,11 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
             keyToPush: keyToPushToVercel,
             dailyFreeCharLimit: nextConfig.dailyFreeCharLimit,
             globalDailyFreeChars: nextConfig.globalDailyFreeChars,
+            dailyFreeAutoVideos: nextConfig.dailyFreeAutoVideos,
+            maxAutoScenes: nextConfig.maxAutoScenes,
+            pixabayApiKey: pixabayToPush,
+            pexelsApiKey: pexelsToPush,
+            freesoundApiKey: freesoundToPush,
           });
           if (pushRes.ok) {
             vercelPushed = true;
@@ -1512,9 +1625,9 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           keySource: after.keySource,
           adminKeyMasked: maskSecretKey(nextConfig.geminiApiKey),
           envKeyMasked: maskSecretKey(after.envApiKey),
-          pixabayKeyMasked: maskSecretKey(nextConfig.pixabayApiKey || strField(env.PIXABAY_API_KEY)),
-          pexelsKeyMasked: maskSecretKey(nextConfig.pexelsApiKey || strField(env.PEXELS_API_KEY)),
-          freesoundKeyMasked: maskSecretKey(nextConfig.freesoundApiKey || strField(env.FREESOUND_API_KEY)),
+          pixabayKeyMasked: maskStockKey(pixabayToPush),
+          pexelsKeyMasked: maskStockKey(pexelsToPush),
+          freesoundKeyMasked: maskStockKey(freesoundToPush),
           dailyFreeCharLimit: nextConfig.dailyFreeCharLimit,
           globalDailyFreeChars: nextConfig.globalDailyFreeChars,
           maintenanceMode: nextConfig.maintenanceMode,
@@ -1562,6 +1675,59 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
   }
 
   if (url.pathname === '/api/tts' && request.method === 'POST') {
+    const parsedBody = await readJsonBody<{
+      model?: unknown;
+      voice?: unknown;
+      style?: unknown;
+      text?: unknown;
+      userApiKey?: unknown;
+      byokKey?: unknown;
+    }>(request, 65_536);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.data;
+
+    const userSuppliedKey = cleanApiKeyCandidate(
+      request.headers.get('x-user-gemini-key') ||
+      strField(body.userApiKey) ||
+      strField(body.byokKey)
+    );
+
+    const model = strField(body.model);
+    const voice = strField(body.voice);
+    const style = strField(body.style).slice(0, 200);
+    const text = strField(body.text).trim();
+
+    if (!ALLOWED_MODELS.has(model)) {
+      return json({ error: 'Unsupported speech model selected.' }, 400);
+    }
+    if (!ALLOWED_VOICES.has(voice)) {
+      return json({ error: 'Unsupported voice selected.' }, 400);
+    }
+    if (!text) {
+      return json({ error: 'Text cannot be empty.' }, 400);
+    }
+
+    const charCount = [...text].length;
+    if (charCount > 4500) {
+      return json({ error: 'Single request chunk exceeds maximum 4,500 characters.' }, 400);
+    }
+
+    if (userSuppliedKey) {
+      const ipRateOk = await checkRateLimit(kv, `tts:byok:${clientIp}`, 80, 60);
+      if (!ipRateOk) {
+        return json({ error: 'Too many speech requests. Please wait a few seconds and try again.' }, 429);
+      }
+      const synth = await synthesizeTtsWithFallback(userSuppliedKey, model, voice, style, text);
+      if (!synth.ok) {
+        return json({ error: synth.message, code: synth.code }, synth.status);
+      }
+      return json({
+        audio: synth.audio,
+        usedModel: synth.usedModel,
+        unlimited: true,
+      });
+    }
+
     const userOrErr = await verifyFirebaseUser(request);
     if (userOrErr instanceof Response) return userOrErr;
 
@@ -1594,35 +1760,6 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
     ]);
     if (!userRateOk || !ipRateOk) {
       return json({ error: 'Too many speech requests. Please wait a few seconds and try again.' }, 429);
-    }
-
-    const parsedBody = await readJsonBody<{
-      model?: unknown;
-      voice?: unknown;
-      style?: unknown;
-      text?: unknown;
-    }>(request, 65_536);
-    if (!parsedBody.ok) return parsedBody.response;
-    const body = parsedBody.data;
-
-    const model = strField(body.model);
-    const voice = strField(body.voice);
-    const style = strField(body.style).slice(0, 200);
-    const text = strField(body.text).trim();
-
-    if (!ALLOWED_MODELS.has(model)) {
-      return json({ error: 'Unsupported speech model selected.' }, 400);
-    }
-    if (!ALLOWED_VOICES.has(voice)) {
-      return json({ error: 'Unsupported voice selected.' }, 400);
-    }
-    if (!text) {
-      return json({ error: 'Text cannot be empty.' }, 400);
-    }
-
-    const charCount = [...text].length;
-    if (charCount > 4500) {
-      return json({ error: 'Single request chunk exceeds maximum 4,500 characters.' }, 400);
     }
 
     if (!acquireUserConcurrencySlot(userOrErr.uid, 2)) {
@@ -1662,6 +1799,184 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
   }
 
   if (url.pathname === '/api/studio' && request.method === 'POST') {
+    const parsedBody = await readJsonBody<{
+      action?: unknown;
+      topic?: unknown;
+      length?: unknown;
+      text?: unknown;
+      targetLang?: unknown;
+      indexText?: unknown;
+      totalPages?: unknown;
+      userPrompt?: unknown;
+      outputMode?: unknown;
+      rawExcerpt?: unknown;
+      sectionTitle?: unknown;
+      pdfBase64?: unknown;
+      pageImages?: unknown;
+      systemInstruction?: unknown;
+      prompt?: unknown;
+      parts?: unknown;
+      responseSchema?: unknown;
+      userApiKey?: unknown;
+      byokKey?: unknown;
+    }>(request, 4_600_000);
+    if (!parsedBody.ok) return parsedBody.response;
+    const body = parsedBody.data;
+    const action = strField(body.action);
+
+    const userSuppliedKey = cleanApiKeyCandidate(
+      request.headers.get('x-user-gemini-key') ||
+      strField(body.userApiKey) ||
+      strField(body.byokKey)
+    );
+
+    const activeStudioKey = userSuppliedKey || apiKey;
+    if (!activeStudioKey) {
+      return json(
+        {
+          error:
+            'AI script generator is not configured on this server. Add GEMINI_API_KEY in hosting environment variables.',
+          code: 'BACKEND_KEY_MISSING',
+        },
+        503
+      );
+    }
+
+    if (action === 'text') {
+      const sys = strField(body.systemInstruction).trim();
+      const pr = strField(body.prompt).trim();
+      if (!pr) return json({ error: 'Prompt cannot be empty.' }, 400);
+      const out = await generateStudioText(activeStudioKey, sys, pr);
+      if (!out.ok) return json({ error: out.message }, out.status);
+      return json({ ok: true, script: out.text, text: out.text, usedModel: out.usedModel });
+    }
+
+    if (action === 'structured') {
+      const sys = strField(body.systemInstruction).trim();
+      const parts = Array.isArray(body.parts) ? (body.parts as Array<Record<string, unknown>>) : [];
+      const schema =
+        body.responseSchema && typeof body.responseSchema === 'object'
+          ? (body.responseSchema as Record<string, unknown>)
+          : {};
+      if (!parts.length) return json({ error: 'Parts cannot be empty.' }, 400);
+      const out = await generateStudioStructured(activeStudioKey, sys, parts, schema);
+      if (!out.ok) return json({ error: out.message }, out.status);
+      return json({ ok: true, json: out.json, usedModel: out.usedModel });
+    }
+
+    if (userSuppliedKey) {
+      if (action === 'podcast') {
+        const topic = strField(body.topic).trim().slice(0, 6000);
+        if (topic.length < 3) return json({ error: 'Enter a topic.' }, 400);
+        const isMedium = body.length === 'medium';
+        const sys =
+          'You write natural two-speaker conversational podcast scripts for text-to-speech playback. Output ONLY lines prefixed with "Host: " or "Guest: ". Never use markdown formatting, asterisks, stage directions, sound effects, or explanations. Write in the same language as the user topic (English, Urdu, or natural bilingual phrasing). Keep every sentence crisp and clear for speech.';
+        const prompt = isMedium
+          ? `Write a conversational 8 to 10 turn podcast discussion between Host and Guest about:\n\n${topic}`
+          : `Write a crisp 5 to 6 turn podcast discussion between Host and Guest about:\n\n${topic}`;
+        const out = await generateStudioText(userSuppliedKey, sys, prompt);
+        if (!out.ok) return json({ error: out.message }, out.status);
+        return json({ ok: true, script: out.text, mode: 'dialogue', usedModel: out.usedModel, unlimited: true });
+      }
+      if (action === 'translate') {
+        const text = strField(body.text).trim().slice(0, 8000);
+        const targetLang = strField(body.targetLang || 'Urdu').trim().slice(0, 40) || 'Urdu';
+        if (!text) return json({ error: 'Text cannot be empty.' }, 400);
+        const sys =
+          'You translate and adapt scripts for natural human speech synthesis. Preserve any speaker labels like "Host:", "Guest:", "A:", or "B:" verbatim at the start of lines if present. Return ONLY the translated spoken text—no notes, no markdown headings or bullet asterisks.';
+        const prompt = `Translate and naturally adapt the following text into ${targetLang} so it reads smoothly aloud:\n\n${text}`;
+        const out = await generateStudioText(userSuppliedKey, sys, prompt);
+        if (!out.ok) return json({ error: out.message }, out.status);
+        return json({ ok: true, script: out.text, usedModel: out.usedModel, unlimited: true });
+      }
+      if (action === 'pdf_plan') {
+        const indexText = strField(body.indexText).trim().slice(0, 12000);
+        const userPrompt = strField(body.userPrompt).trim().slice(0, 500);
+        const totalPages = Math.max(1, Math.min(2000, Number(body.totalPages) || 1));
+        const sys =
+          'You are a precision document-indexing agent. Given PDF bookmarks and page previews plus a user request (which may be in English, Urdu, or Roman Urdu), identify the exact 1-based startPage and endPage range (and optional extraPages) to extract for audio recording. Keep spans focused (typically 1-25 pages) covering what the user asked for.';
+        const prompt = `Total pages: ${totalPages}\nUser request: "${userPrompt}"\n\nDocument Index:\n${indexText}`;
+        const schema = {
+          type: 'OBJECT',
+          properties: {
+            startPage: { type: 'INTEGER' },
+            endPage: { type: 'INTEGER' },
+            extraPages: { type: 'ARRAY', items: { type: 'INTEGER' } },
+            sectionTitle: { type: 'STRING' },
+            reason: { type: 'STRING' },
+          },
+          required: ['startPage', 'endPage', 'sectionTitle', 'reason'],
+        };
+        const out = await generateStudioStructured(userSuppliedKey, sys, [{ text: prompt }], schema);
+        if (!out.ok) return json({ error: out.message }, out.status);
+        return json({ ok: true, plan: out.json, usedModel: out.usedModel, unlimited: true });
+      }
+      if (action === 'pdf_prepare') {
+        const rawExcerpt = strField(body.rawExcerpt).trim().slice(0, 18000);
+        const userPrompt = strField(body.userPrompt).trim().slice(0, 500);
+        const rawMode = strField(body.outputMode || 'narrated');
+        const outputMode = ALLOWED_STUDIO_MODES.has(rawMode) ? rawMode : 'narrated';
+        const modeInstructions: Record<string, string> = {
+          verbatim:
+            'Extract strictly the matching sections verbatim, removing only page numbers, broken citations like [12], URLs, and table formatting.',
+          narrated:
+            'Extract what the user asked for and format it as clean, natural spoken lecture prose ready for text-to-speech. Turn noisy tables/bullets into smooth spoken sentences and omit URLs/footnotes/citations. Match the language requested by the user (or keep document language if unspecified).',
+          summary:
+            'Create a thorough, high-clarity study summary covering every key definition, formula intuition, and takeaway requested by the user, written strictly for natural spoken listening with zero markdown symbols.',
+          podcast:
+            'Convert the requested parts of the excerpt into a focused 2-speaker Host & Guest study discussion. Every line MUST start with "Host: " or "Guest: ". Zero markdown or asterisks.',
+        };
+        const sys = `${modeInstructions[outputMode] || modeInstructions.narrated} Never use markdown formatting (*, #, backticks) or stage directions. Return ONLY the clean spoken script.`;
+        const prompt = `User instruction: ${userPrompt}\n\nDocument Excerpt:\n${rawExcerpt}`;
+        const out = await generateStudioText(userSuppliedKey, sys, prompt);
+        if (!out.ok) return json({ error: out.message }, out.status);
+        return json({ ok: true, script: out.text, usedModel: out.usedModel, unlimited: true });
+      }
+      if (action === 'pdf_multimodal') {
+        const userPrompt = strField(body.userPrompt).trim().slice(0, 500);
+        const rawMode = strField(body.outputMode || 'narrated');
+        const outputMode = ALLOWED_STUDIO_MODES.has(rawMode) ? rawMode : 'narrated';
+        const parts: Array<Record<string, unknown>> = [];
+        const pdfB64 = strField(body.pdfBase64).trim();
+        if (pdfB64) {
+          parts.push({ inlineData: { mimeType: 'application/pdf', data: pdfB64 } });
+        } else if (Array.isArray(body.pageImages)) {
+          for (const rawImg of (body.pageImages as Array<Record<string, unknown>>).slice(0, 6)) {
+            parts.push({ inlineData: { mimeType: strField(rawImg.mimeType || 'image/jpeg'), data: strField(rawImg.data) } });
+          }
+        }
+        const styleRule =
+          outputMode === 'podcast'
+            ? 'Format script as alternating lines starting strictly with "Host: " or "Guest: ".'
+            : 'Write script as clean, fluent spoken prose with zero markdown, asterisks, citations, or page numbers.';
+        parts.push({
+          text: `User request: "${userPrompt}". Mode: ${outputMode}. ${styleRule} Extract accurately from the attached document pages and return JSON with sectionTitle and script.`,
+        });
+        const schema = {
+          type: 'OBJECT',
+          properties: {
+            sectionTitle: { type: 'STRING' },
+            script: { type: 'STRING' },
+          },
+          required: ['sectionTitle', 'script'],
+        };
+        const out = await generateStudioStructured(
+          userSuppliedKey,
+          'You convert scanned PDF documents into clean, accurate spoken audio scripts without markdown or visual page artifacts.',
+          parts,
+          schema
+        );
+        if (!out.ok) return json({ error: out.message }, out.status);
+        return json({
+          ok: true,
+          sectionTitle: String(out.json.sectionTitle || 'Scanned PDF Extract'),
+          script: String(out.json.script || ''),
+          usedModel: out.usedModel,
+          unlimited: true,
+        });
+      }
+    }
+
     const userOrErr = await verifyFirebaseUser(request);
     if (userOrErr instanceof Response) return userOrErr;
 
@@ -1677,17 +1992,6 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       );
     }
 
-    if (!apiKey) {
-      return json(
-        {
-          error:
-            'Shared AI script generator is not configured on this server. Turn on Own Gemini API Key (Unlimited Mode) in Step 1 to run directly from your browser.',
-          code: 'BACKEND_KEY_MISSING',
-        },
-        503
-      );
-    }
-
     const [userRateOk, ipRateOk] = await Promise.all([
       checkRateLimit(kv, `studio:u:${userOrErr.uid}`, 12, 60),
       checkRateLimit(kv, `studio:ip:${clientIp}`, 20, 60),
@@ -1695,25 +1999,6 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
     if (!userRateOk || !ipRateOk) {
       return json({ error: 'Too many AI studio requests. Please wait a minute and try again.' }, 429);
     }
-
-    const parsedBody = await readJsonBody<{
-      action?: unknown;
-      topic?: unknown;
-      length?: unknown;
-      text?: unknown;
-      targetLang?: unknown;
-      indexText?: unknown;
-      totalPages?: unknown;
-      userPrompt?: unknown;
-      outputMode?: unknown;
-      rawExcerpt?: unknown;
-      sectionTitle?: unknown;
-      pdfBase64?: unknown;
-      pageImages?: unknown;
-    }>(request, 4_600_000);
-    if (!parsedBody.ok) return parsedBody.response;
-    const body = parsedBody.data;
-    const action = strField(body.action);
 
     if (
       userOrErr.uid !== PRIMARY_ADMIN_UID &&
@@ -2039,74 +2324,34 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
   }
 
   if (url.pathname === '/api/automation-plan' && request.method === 'POST') {
-    const userOrErr = await verifyFirebaseUser(request);
-    if (userOrErr instanceof Response) return userOrErr;
-
-    if (eff.runtime.maintenanceMode && userOrErr.uid !== PRIMARY_ADMIN_UID) {
-      return json(
-        {
-          error:
-            eff.runtime.siteNotice ||
-            'Shared AI video planning is temporarily paused for maintenance. Turn on Own Gemini API Key to plan locally.',
-          code: 'MAINTENANCE_MODE',
-        },
-        503
-      );
-    }
-
-    if (userOrErr.uid !== PRIMARY_ADMIN_UID && !eff.runtime.allowVideoAutomation) {
-      return json(
-        {
-          error: 'Video Automation Studio is currently paused by the administrator.',
-          code: 'FEATURE_DISABLED',
-        },
-        403
-      );
-    }
-
-    if (!apiKey) {
-      return json(
-        {
-          error:
-            'Shared AI storyboard generator is not configured on this server yet. Paste your own free Gemini API key in Unlimited Mode.',
-          code: 'BACKEND_KEY_MISSING',
-        },
-        503
-      );
-    }
-
-    const [userRateOk, ipRateOk] = await Promise.all([
-      checkRateLimit(kv, `autoplan:u:${userOrErr.uid}`, 10, 60),
-      checkRateLimit(kv, `autoplan:ip:${clientIp}`, 20, 60),
-    ]);
-    if (!userRateOk || !ipRateOk) {
-      return json({ error: 'Too many storyboard requests. Please wait a minute and try again.' }, 429);
-    }
-
     const parsedBody = await readJsonBody<{
       mode?: unknown;
+      visualMode?: unknown;
       topic?: unknown;
       scriptText?: unknown;
       targetLang?: unknown;
       sceneCount?: unknown;
       speakingStyle?: unknown;
+      userApiKey?: unknown;
+      byokKey?: unknown;
     }>(request, 65_536);
     if (!parsedBody.ok) return parsedBody.response;
     const body = parsedBody.data;
 
-    const autoSnap = await getAutoQuotaSnapshot(userOrErr.uid, env, eff);
-    if (userOrErr.uid !== PRIMARY_ADMIN_UID && autoSnap.remainingVideos <= 0) {
-      return json(
-        {
-          error: `Daily free automated video limit (${autoSnap.limitVideos}/day) reached. Use your own free Gemini API key in Unlimited Mode or try again tomorrow.`,
-          code: 'AUTO_QUOTA_EXCEEDED',
-          autoQuota: autoSnap,
-        },
-        429
-      );
-    }
+    const userSuppliedKey = cleanApiKeyCandidate(
+      request.headers.get('x-user-gemini-key') ||
+      strField(body.userApiKey) ||
+      strField(body.byokKey)
+    );
 
     const mode = strField(body.mode) === 'script' ? 'script' : 'topic';
+    const rawVisualMode = strField(body.visualMode);
+    const visualMode =
+      rawVisualMode === 'cartoon-dialogue'
+        ? 'cartoon-dialogue'
+        : rawVisualMode === 'cartoon-story'
+          ? 'cartoon-story'
+          : 'documentary';
     const topic = strField(body.topic).trim().slice(0, 2000);
     const scriptText = strField(body.scriptText).trim().slice(0, 12000);
     const targetLang = strField(body.targetLang || 'Auto').trim().slice(0, 40) || 'Auto';
@@ -2121,24 +2366,102 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       return json({ error: 'Paste at least 20 characters of script text to build scenes.' }, 400);
     }
 
-    if (!acquireUserConcurrencySlot(userOrErr.uid, 2)) {
-      return json({ error: 'Please wait for your current storyboard request to complete.' }, 429);
+    const activePlanKey = userSuppliedKey || apiKey;
+    if (!activePlanKey) {
+      return json(
+        {
+          error:
+            'Shared AI storyboard generator is not configured on this server yet. Add GEMINI_API_KEY in hosting environment variables.',
+          code: 'BACKEND_KEY_MISSING',
+        },
+        503
+      );
     }
 
+    if (userSuppliedKey) {
+      const ipRateOk = await checkRateLimit(kv, `autoplan:byok:${clientIp}`, 30, 60);
+      if (!ipRateOk) {
+        return json({ error: 'Too many storyboard requests. Please wait a moment.' }, 429);
+      }
+    } else {
+      const userOrErr = await verifyFirebaseUser(request);
+      if (userOrErr instanceof Response) return userOrErr;
+
+      if (eff.runtime.maintenanceMode && userOrErr.uid !== PRIMARY_ADMIN_UID) {
+        return json(
+          {
+            error:
+              eff.runtime.siteNotice ||
+              'Shared AI video planning is temporarily paused for maintenance. Turn on Own Gemini API Key to plan locally.',
+            code: 'MAINTENANCE_MODE',
+          },
+          503
+        );
+      }
+
+      if (userOrErr.uid !== PRIMARY_ADMIN_UID && !eff.runtime.allowVideoAutomation) {
+        return json(
+          {
+            error: 'Video Automation Studio is currently paused by the administrator.',
+            code: 'FEATURE_DISABLED',
+          },
+          403
+        );
+      }
+
+      const [userRateOk, ipRateOk] = await Promise.all([
+        checkRateLimit(kv, `autoplan:u:${userOrErr.uid}`, 10, 60),
+        checkRateLimit(kv, `autoplan:ip:${clientIp}`, 20, 60),
+      ]);
+      if (!userRateOk || !ipRateOk) {
+        return json({ error: 'Too many storyboard requests. Please wait a minute and try again.' }, 429);
+      }
+
+      const autoSnap = await getAutoQuotaSnapshot(userOrErr.uid, env, eff);
+      if (userOrErr.uid !== PRIMARY_ADMIN_UID && autoSnap.remainingVideos <= 0) {
+        return json(
+          {
+            error: `Daily free automated video limit (${autoSnap.limitVideos}/day) reached. Use your own free Gemini API key in Unlimited Mode or try again tomorrow.`,
+            code: 'AUTO_QUOTA_EXCEEDED',
+            autoQuota: autoSnap,
+          },
+          429
+        );
+      }
+
+      if (!acquireUserConcurrencySlot(userOrErr.uid, 2)) {
+        return json({ error: 'Please wait for your current storyboard request to complete.' }, 429);
+      }
+    }
+
+    const effectiveUid = userSuppliedKey ? '' : (await verifyFirebaseUser(request) as { uid: string }).uid;
+
     try {
+      const isCartoon = visualMode === 'cartoon-story' || visualMode === 'cartoon-dialogue';
+      const isDialogue = visualMode === 'cartoon-dialogue';
       const sys = [
-        'You are a world-class YouTube documentary director, scriptwriter, and visual editor (on the level of top global documentary channels).',
+        isDialogue
+          ? 'You are a viral 2-character animated cartoon comedy & explainer showrunner (with Host and Companion characters discussing topics in fast, engaging turns).'
+          : isCartoon
+            ? 'You are a viral animated YouTube Shorts & story director (like modern 2.5D/3D illustrated explainer & cartoon character channels).'
+            : 'You are a world-class YouTube documentary director, scriptwriter, and visual editor (on the level of top global documentary channels).',
         'CRITICAL RULE — STRICT TOPIC FIDELITY: Stay 100% faithful to the user\'s exact topic, premise, script, facts, and angle. Never drift off-topic, never invent unrelated stories, and never pad with generic fluff.',
-        'Create original, authentic, engaging educational/documentary video storyboards compliant with YouTube monetization policies (genuine commentary, rich pacing, clear narrative progression).',
+        'Create original, authentic, human-directed video storyboards compliant with 2026/2027 YouTube monetization policies (genuine commentary, strong 3-second Scene 1 hook, varied camera framing so visuals are never repetitive slideshows, clear narrative payoff).',
         'For every scene, return:',
         '- sceneTitle: short crisp chapter/lower-third title (3-7 words)',
-        '- calloutText: 2 to 6 razor-sharp words highlighting the key stat, year, name, or takeaway from that scene (displayed as a visual callout card; keep short & impactful in the same language as narration).',
-        '- narrationText: clean, natural spoken narration with ZERO markdown (*, #, backticks), ZERO URLs, and ZERO stage directions.',
-        '- visualQuery: 2 to 5 concrete English visual search keywords for Wikimedia/NASA/Openverse stock photo libraries (e.g. "solar eclipse telescope space", "ancient library manuscript"). Always keep visualQuery in clear English even if narration is in Urdu.',
-        '- visualAltHint: descriptive 1-sentence alt-text hint so blind creators know what visual represents the scene.',
+        '- calloutText: 2 to 6 razor-sharp words highlighting the key stat, hook, or takeaway (keep short & punchy in the narration language).',
+        '- narrationText: clean, natural spoken narration with ZERO speaker name prefixes (do NOT write "Host:" or "Companion:"), ZERO markdown (*, #, backticks), ZERO URLs, and ZERO stage directions.',
+        '- visualQuery: 2 to 5 concrete English visual search keywords for Wikimedia/NASA/Openverse/Pixabay/Pexels stock libraries. Always keep visualQuery in English even if narration is in Urdu.',
+        '- visualAltHint: descriptive 1-sentence alt-text hint so blind creators know what visual, camera angle, or character action appears in the scene.',
         '- transition: one of "crossfade", "slide-left", "slide-right", "zoom-reveal", "dip-black"',
         '- motion: one of "zoom-in", "zoom-out", "pan-left", "pan-right"',
-        '- sfxCue: one of "whoosh", "chime", "impact", "riser", "none"',
+        '- sfxCue: one of "whoosh", "chime", "impact", "riser", "pop", "sparkle", "boing", "none"',
+        '- characterMood: one of "curious", "excited", "surprised", "determined", "thinking", "happy"',
+        '- companionMood: one of "curious", "excited", "surprised", "determined", "thinking", "happy"',
+        '- speakerRole: one of "host", "companion"',
+        '- cameraShot: one of "wide", "medium", "close-up", "two-shot" (vary framing across scenes for cinematic retention!)',
+        '- settingTheme: one of "sky", "city", "forest", "space", "studio", "library", "neon-lab", "ancient-street"',
+        '- propIcon: one of "lightbulb", "rocket", "coin", "book", "mic", "trophy", "clock", "shield", "chart"',
       ].join('\n');
 
       const langRule =
@@ -2148,8 +2471,12 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
 
       const prompt =
         mode === 'script'
-          ? `Split and structure ONLY this user script into ${requestedScenes} fast-paced documentary scenes while preserving the user's exact facts, arguments, and voice. Do NOT add unrelated topics. Style: ${styleHint}. ${langRule}\n\nScript:\n${scriptText}`
-          : `Write an absorbing, deeply factual ${requestedScenes}-scene documentary script strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nOpen Scene 1 with a gripping hook directly about the topic, keep each scene tight (35-65 words) with clear visual momentum and zero filler.`;
+          ? `Split and structure ONLY this user script into ${requestedScenes} fast-paced ${isDialogue ? '2-character animated dialogue (alternating host and companion speakerRole)' : isCartoon ? 'animated cartoon story' : 'documentary'} scenes while preserving the user's exact facts, arguments, and voice. Style: ${styleHint}. ${langRule}\n\nScript:\n${scriptText}`
+          : isDialogue
+            ? `Write a snappy, entertaining ${requestedScenes}-scene 2-character animated cartoon dialogue strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nAlternate speakerRole naturally between "host" (curious guide/storyteller) and "companion" (witty friend asking sharp questions or reacting). Open Scene 1 with a bold 3-second hook, keep every turn tight (22-48 spoken words), vary cameraShot (two-shot, close-up, medium, wide), pair characterMood + companionMood + settingTheme + propIcon, and finish with a satisfying twist/payoff.`
+            : isCartoon
+              ? `Write a high-retention ${requestedScenes}-scene animated cartoon story/explainer strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nOpen Scene 1 with an irresistible curiosity hook in the first 3 seconds, give each scene punchy visual beat transitions (~28-55 spoken words per scene) paired with varied cameraShot, characterMood, settingTheme, and propIcon, and end with a memorable twist or takeaway.`
+              : `Write an absorbing, deeply factual ${requestedScenes}-scene documentary script strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nOpen Scene 1 with a gripping hook directly about the topic, keep each scene tight (35-65 words) with clear visual momentum and zero filler.`;
 
       const schema = {
         type: 'OBJECT',
@@ -2171,6 +2498,12 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
                 transition: { type: 'STRING' },
                 motion: { type: 'STRING' },
                 sfxCue: { type: 'STRING' },
+                characterMood: { type: 'STRING' },
+                companionMood: { type: 'STRING' },
+                speakerRole: { type: 'STRING' },
+                cameraShot: { type: 'STRING' },
+                settingTheme: { type: 'STRING' },
+                propIcon: { type: 'STRING' },
               },
               required: [
                 'sceneTitle',
@@ -2181,6 +2514,12 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
                 'transition',
                 'motion',
                 'sfxCue',
+                'characterMood',
+                'companionMood',
+                'speakerRole',
+                'cameraShot',
+                'settingTheme',
+                'propIcon',
               ],
             },
           },
@@ -2188,7 +2527,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         required: ['videoTitle', 'youtubeDescription', 'suggestedStyle', 'suggestedMusicMood', 'scenes'],
       };
 
-      const out = await generateStudioStructured(apiKey, sys, [{ text: prompt }], schema);
+      const out = await generateStudioStructured(activePlanKey, sys, [{ text: prompt }], schema);
       if (!out.ok) {
         return json({ error: out.message }, out.status);
       }
@@ -2198,7 +2537,9 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         return json({ error: 'AI planner could not generate valid scenes. Try rephrasing your topic.' }, 502);
       }
 
-      const nextAutoQuota = await incrementAutoUsedVideos(userOrErr.uid, env, eff);
+      const nextAutoQuota = userSuppliedKey
+        ? undefined
+        : await incrementAutoUsedVideos(effectiveUid, env, eff);
 
       return json({
         ok: true,
@@ -2209,6 +2550,13 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           suggestedMusicMood: strField(out.json.suggestedMusicMood).slice(0, 40) || 'documentary',
           scenes: rawScenes.map((s: unknown, idx: number) => {
             const item = (s && typeof s === 'object' ? s : {}) as Record<string, unknown>;
+            const rawRole = strField(item.speakerRole).toLowerCase();
+            const fallbackRole = isDialogue && idx % 2 === 1 ? 'companion' : 'host';
+            const speakerRole = rawRole === 'companion' || rawRole === 'host' ? rawRole : fallbackRole;
+            const rawShot = strField(item.cameraShot).toLowerCase();
+            const defaultShot = isDialogue
+              ? (idx === 0 ? 'two-shot' : idx % 3 === 1 ? 'close-up' : 'medium')
+              : (idx === 0 ? 'wide' : idx % 2 === 0 ? 'medium' : 'close-up');
             return {
               sceneTitle: strField(item.sceneTitle).slice(0, 80) || `Scene ${idx + 1}`,
               calloutText: strField(item.calloutText).slice(0, 60),
@@ -2217,15 +2565,24 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
               visualAltHint: strField(item.visualAltHint).slice(0, 200),
               transition: strField(item.transition) || 'crossfade',
               motion: strField(item.motion) || (idx % 2 === 0 ? 'zoom-in' : 'pan-right'),
-              sfxCue: strField(item.sfxCue) || (idx === 0 ? 'chime' : 'whoosh'),
+              sfxCue: strField(item.sfxCue) || (idx === 0 ? 'chime' : isCartoon ? 'pop' : 'whoosh'),
+              characterMood: strField(item.characterMood) || 'curious',
+              companionMood: strField(item.companionMood) || (speakerRole === 'companion' ? 'excited' : 'thinking'),
+              speakerRole,
+              cameraShot: ['wide', 'medium', 'close-up', 'two-shot'].includes(rawShot) ? rawShot : defaultShot,
+              settingTheme: strField(item.settingTheme) || 'studio',
+              propIcon: strField(item.propIcon) || 'lightbulb',
             };
           }),
         },
         usedModel: out.usedModel,
         autoQuota: nextAutoQuota,
+        unlimited: Boolean(userSuppliedKey),
       });
     } finally {
-      releaseUserConcurrencySlot(userOrErr.uid);
+      if (effectiveUid) {
+        releaseUserConcurrencySlot(effectiveUid);
+      }
     }
   }
 

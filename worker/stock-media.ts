@@ -24,6 +24,22 @@ export interface StockKeyConfig {
   freesoundApiKey?: string;
 }
 
+export interface StockProviderDiagnostic {
+  provider: 'pixabay' | 'pexels' | 'freesound' | 'openverse' | 'wikimedia' | 'nasa';
+  configured: boolean;
+  ok: boolean;
+  status?: number;
+  count: number;
+  error?: string;
+}
+
+interface StockSearchResult {
+  items: StockMediaItem[];
+  ok: boolean;
+  status?: number;
+  error?: string;
+}
+
 const USER_AGENT = 'VoiceStudioAutomation/1.0 (https://voice-studio-three.vercel.app; moutther580@gmail.com)';
 const MAX_PROXY_BYTES = 15 * 1024 * 1024;
 
@@ -33,17 +49,36 @@ const EXACT_ALLOWED_MEDIA_HOSTS = new Set([
   'images-assets.nasa.gov',
   'images-api.nasa.gov',
   'api.openverse.org',
+  'cdn.openverse.org',
   'live.staticflickr.com',
   'cdn.pixabay.com',
   'pixabay.com',
+  'i.vimeocdn.com',
   'images.pexels.com',
   'videos.pexels.com',
   'freesound.org',
   'cdn.freesound.org',
+  'media.freesound.org',
   'archive.org',
 ]);
 
 const ARCHIVE_SUBDOMAIN_RE = /^ia\d{6,9}\.us\.archive\.org$/;
+
+function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 8500): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...init, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+function simplifyQueryToKeywords(raw: string, maxWords = 2): string {
+  const stopWords = new Set(['the', 'and', 'for', 'with', 'into', 'from', 'about', 'that', 'this', 'in', 'of', 'on', 'to', 'a', 'an']);
+  const tokens = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !stopWords.has(w));
+  return (tokens.length ? tokens : raw.trim().split(/\s+/)).slice(0, maxWords).join(' ').trim();
+}
 
 function isPrivateOrDisallowedHost(hostname: string): boolean {
   const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -104,7 +139,7 @@ function stripHtmlTags(raw: unknown): string {
     .trim();
 }
 
-async function searchWikimediaImages(query: string, limit = 6): Promise<StockMediaItem[]> {
+async function searchWikimediaImages(query: string, limit = 6): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number }> {
   try {
     const url = new URL('https://commons.wikimedia.org/w/api.php');
     url.searchParams.set('action', 'query');
@@ -118,10 +153,10 @@ async function searchWikimediaImages(query: string, limit = 6): Promise<StockMed
     url.searchParams.set('format', 'json');
     url.searchParams.set('origin', '*');
 
-    const res = await fetch(url.toString(), {
+    const res = await fetchWithTimeout(url.toString(), {
       headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { items: [], ok: false, status: res.status };
     const data = (await res.json()) as {
       query?: {
         pages?: Record<
@@ -181,23 +216,23 @@ async function searchWikimediaImages(query: string, limit = 6): Promise<StockMed
         height: info.height,
       });
     }
-    return out;
+    return { items: out, ok: true, status: res.status };
   } catch {
-    return [];
+    return { items: [], ok: false };
   }
 }
 
-async function searchNasaImages(query: string, limit = 5): Promise<StockMediaItem[]> {
+async function searchNasaImages(query: string, limit = 5): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number }> {
   try {
     const url = new URL('https://images-api.nasa.gov/search');
     url.searchParams.set('q', query);
     url.searchParams.set('media_type', 'image');
     url.searchParams.set('page_size', String(limit));
 
-    const res = await fetch(url.toString(), {
+    const res = await fetchWithTimeout(url.toString(), {
       headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { items: [], ok: false, status: res.status };
     const data = (await res.json()) as {
       collection?: {
         items?: Array<{
@@ -229,23 +264,24 @@ async function searchNasaImages(query: string, limit = 5): Promise<StockMediaIte
         sourceUrl: `https://images.nasa.gov/details/${encodeURIComponent(meta.nasa_id || '')}`,
       });
     }
-    return out;
+    return { items: out, ok: true, status: res.status };
   } catch {
-    return [];
+    return { items: [], ok: false };
   }
 }
 
-async function searchOpenverseImages(query: string, limit = 6): Promise<StockMediaItem[]> {
-  try {
+async function searchOpenverseImages(query: string, limit = 6): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number }> {
+  const runOnce = async (q: string) => {
     const url = new URL('https://api.openverse.org/v1/images/');
-    url.searchParams.set('q', query);
+    url.searchParams.set('q', q);
     url.searchParams.set('license_type', 'commercial');
+    url.searchParams.set('mature', 'false');
     url.searchParams.set('page_size', String(limit));
 
-    const res = await fetch(url.toString(), {
+    const res = await fetchWithTimeout(url.toString(), {
       headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { items: [] as StockMediaItem[], ok: false, status: res.status };
     const data = (await res.json()) as {
       results?: Array<{
         id?: string;
@@ -286,23 +322,38 @@ async function searchOpenverseImages(query: string, limit = 6): Promise<StockMed
         height: r.height,
       });
     }
-    return out;
+    return { items: out, ok: true, status: res.status };
+  };
+
+  try {
+    const first = await runOnce(query);
+    if (first.items.length > 0 || !first.ok) return first;
+    const shortQ = simplifyQueryToKeywords(query, 2);
+    if (shortQ && shortQ.toLowerCase() !== query.trim().toLowerCase()) {
+      return await runOnce(shortQ);
+    }
+    return first;
   } catch {
-    return [];
+    return { items: [], ok: false };
   }
 }
 
-async function searchOpenverseAudio(query: string, limit = 6): Promise<StockMediaItem[]> {
-  try {
+async function searchOpenverseAudio(query: string, limit = 6): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number }> {
+  const runOnce = async (q: string, useCommercialFallback = false) => {
     const url = new URL('https://api.openverse.org/v1/audio/');
-    url.searchParams.set('q', query);
-    url.searchParams.set('license', 'cc0');
+    url.searchParams.set('q', q);
+    if (useCommercialFallback) {
+      url.searchParams.set('license_type', 'commercial');
+    } else {
+      url.searchParams.set('license', 'cc0,pdm');
+    }
+    url.searchParams.set('mature', 'false');
     url.searchParams.set('page_size', String(limit));
 
-    const res = await fetch(url.toString(), {
+    const res = await fetchWithTimeout(url.toString(), {
       headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
     });
-    if (!res.ok) return [];
+    if (!res.ok) return { items: [] as StockMediaItem[], ok: false, status: res.status };
     const data = (await res.json()) as {
       results?: Array<{
         id?: string;
@@ -318,26 +369,38 @@ async function searchOpenverseAudio(query: string, limit = 6): Promise<StockMedi
     const out: StockMediaItem[] = [];
     for (const r of data.results || []) {
       if (!r.id || !r.url || !validateAllowedMediaUrl(r.url)) continue;
-      const title = (r.title || 'CC0 Audio Track').slice(0, 90);
+      const title = (r.title || 'Openverse Audio Track').slice(0, 90);
+      const licUpper = (r.license || 'CC0').toUpperCase();
       out.push({
         id: `ova_${r.id}`,
         source: 'openverse',
         type: 'audio',
         title,
-        altText: `${title} (CC0 Public Domain audio)`,
+        altText: `${title} (${licUpper} commercial-safe audio)`,
         thumbUrl: '',
         mediaUrl: r.url,
         proxyThumbUrl: '',
         proxyMediaUrl: makeProxyUrl(r.url),
-        license: (r.license || 'CC0').toUpperCase(),
-        author: (r.creator || 'Openverse CC0').slice(0, 80),
+        license: licUpper,
+        author: (r.creator || 'Openverse contributor').slice(0, 80),
         sourceUrl: r.foreign_landing_url || 'https://openverse.org',
         durationSec: typeof r.duration === 'number' ? Math.round(r.duration / 1000) : undefined,
       });
     }
-    return out;
+    return { items: out, ok: true, status: res.status };
+  };
+
+  try {
+    const first = await runOnce(query, false);
+    if (first.items.length > 0 || !first.ok) return first;
+    const shortQ = simplifyQueryToKeywords(query, 2);
+    if (shortQ && shortQ.toLowerCase() !== query.trim().toLowerCase()) {
+      const retryCc0 = await runOnce(shortQ, false);
+      if (retryCc0.items.length > 0) return retryCc0;
+    }
+    return await runOnce(shortQ || query, true);
   } catch {
-    return [];
+    return { items: [], ok: false };
   }
 }
 
@@ -346,20 +409,26 @@ async function searchPixabayImages(
   apiKey: string,
   orientation: StockOrientation,
   limit = 6
-): Promise<StockMediaItem[]> {
-  if (!apiKey) return [];
-  try {
+): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number; error?: string }> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) return { items: [], ok: false };
+
+  const safeLimit = Math.max(3, Math.min(50, Math.trunc(limit)));
+  const runOnce = async (q: string) => {
     const url = new URL('https://pixabay.com/api/');
-    url.searchParams.set('key', apiKey);
-    url.searchParams.set('q', query);
+    url.searchParams.set('key', cleanKey);
+    url.searchParams.set('q', q);
     url.searchParams.set('image_type', 'photo');
     url.searchParams.set('safesearch', 'true');
     if (orientation === 'landscape') url.searchParams.set('orientation', 'horizontal');
     else if (orientation === 'portrait') url.searchParams.set('orientation', 'vertical');
-    url.searchParams.set('per_page', String(limit));
+    url.searchParams.set('per_page', String(safeLimit));
 
-    const res = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
-    if (!res.ok) return [];
+    const res = await fetchWithTimeout(url.toString(), { headers: { Accept: 'application/json' } });
+    if (!res.ok) {
+      const errBody = (await res.text().catch(() => '')).slice(0, 140);
+      return { items: [] as StockMediaItem[], ok: false, status: res.status, error: errBody || `HTTP ${res.status}` };
+    }
     const data = (await res.json()) as {
       hits?: Array<{
         id?: number;
@@ -396,23 +465,44 @@ async function searchPixabayImages(
         height: h.imageHeight,
       });
     }
-    return out;
-  } catch {
-    return [];
+    return { items: out, ok: true, status: res.status };
+  };
+
+  try {
+    const first = await runOnce(query);
+    if (!first.ok || first.items.length > 0) return first;
+    const shortQ = simplifyQueryToKeywords(query, 2);
+    if (shortQ && shortQ.toLowerCase() !== query.trim().toLowerCase()) {
+      return await runOnce(shortQ);
+    }
+    return first;
+  } catch (err) {
+    return { items: [], ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
 }
 
-async function searchPixabayVideos(query: string, apiKey: string, limit = 3): Promise<StockMediaItem[]> {
-  if (!apiKey) return [];
-  try {
-    const url = new URL('https://pixabay.com/api/videos/');
-    url.searchParams.set('key', apiKey);
-    url.searchParams.set('q', query);
-    url.searchParams.set('safesearch', 'true');
-    url.searchParams.set('per_page', String(limit));
+async function searchPixabayVideos(
+  query: string,
+  apiKey: string,
+  limit = 3
+): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number; error?: string }> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) return { items: [], ok: false };
 
-    const res = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
-    if (!res.ok) return [];
+  // Pixabay Videos API requires per_page >= 3 (otherwise HTTP 400 out of valid range)
+  const safeLimit = Math.max(3, Math.min(50, Math.trunc(limit)));
+  const runOnce = async (q: string) => {
+    const url = new URL('https://pixabay.com/api/videos/');
+    url.searchParams.set('key', cleanKey);
+    url.searchParams.set('q', q);
+    url.searchParams.set('safesearch', 'true');
+    url.searchParams.set('per_page', String(safeLimit));
+
+    const res = await fetchWithTimeout(url.toString(), { headers: { Accept: 'application/json' } });
+    if (!res.ok) {
+      const errBody = (await res.text().catch(() => '')).slice(0, 140);
+      return { items: [] as StockMediaItem[], ok: false, status: res.status, error: errBody || `HTTP ${res.status}` };
+    }
     const data = (await res.json()) as {
       hits?: Array<{
         id?: number;
@@ -456,9 +546,19 @@ async function searchPixabayVideos(query: string, apiKey: string, limit = 3): Pr
         durationSec: typeof h.duration === 'number' ? Math.round(h.duration) : undefined,
       });
     }
-    return out;
-  } catch {
-    return [];
+    return { items: out, ok: true, status: res.status };
+  };
+
+  try {
+    const first = await runOnce(query);
+    if (!first.ok || first.items.length > 0) return first;
+    const shortQ = simplifyQueryToKeywords(query, 2);
+    if (shortQ && shortQ.toLowerCase() !== query.trim().toLowerCase()) {
+      return await runOnce(shortQ);
+    }
+    return first;
+  } catch (err) {
+    return { items: [], ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
 }
 
@@ -467,18 +567,22 @@ async function searchPexelsImages(
   apiKey: string,
   orientation: StockOrientation,
   limit = 6
-): Promise<StockMediaItem[]> {
-  if (!apiKey) return [];
+): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number; error?: string }> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) return { items: [], ok: false };
   try {
     const url = new URL('https://api.pexels.com/v1/search');
     url.searchParams.set('query', query);
     url.searchParams.set('orientation', orientation);
     url.searchParams.set('per_page', String(limit));
 
-    const res = await fetch(url.toString(), {
-      headers: { Authorization: apiKey, Accept: 'application/json' },
+    const res = await fetchWithTimeout(url.toString(), {
+      headers: { Authorization: cleanKey, Accept: 'application/json' },
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      const errBody = (await res.text().catch(() => '')).slice(0, 140);
+      return { items: [], ok: false, status: res.status, error: errBody || `HTTP ${res.status}` };
+    }
     const data = (await res.json()) as {
       photos?: Array<{
         id?: number;
@@ -514,9 +618,9 @@ async function searchPexelsImages(
         height: p.height,
       });
     }
-    return out;
-  } catch {
-    return [];
+    return { items: out, ok: true, status: res.status };
+  } catch (err) {
+    return { items: [], ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
 }
 
@@ -525,18 +629,22 @@ async function searchPexelsVideos(
   apiKey: string,
   orientation: StockOrientation,
   limit = 3
-): Promise<StockMediaItem[]> {
-  if (!apiKey) return [];
+): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number; error?: string }> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) return { items: [], ok: false };
   try {
     const url = new URL('https://api.pexels.com/videos/search');
     url.searchParams.set('query', query);
     url.searchParams.set('orientation', orientation);
     url.searchParams.set('per_page', String(limit));
 
-    const res = await fetch(url.toString(), {
-      headers: { Authorization: apiKey, Accept: 'application/json' },
+    const res = await fetchWithTimeout(url.toString(), {
+      headers: { Authorization: cleanKey, Accept: 'application/json' },
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      const errBody = (await res.text().catch(() => '')).slice(0, 140);
+      return { items: [], ok: false, status: res.status, error: errBody || `HTTP ${res.status}` };
+    }
     const data = (await res.json()) as {
       videos?: Array<{
         id?: number;
@@ -582,24 +690,39 @@ async function searchPexelsVideos(
         durationSec: typeof v.duration === 'number' ? Math.round(v.duration) : undefined,
       });
     }
-    return out;
-  } catch {
-    return [];
+    return { items: out, ok: true, status: res.status };
+  } catch (err) {
+    return { items: [], ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
 }
 
-async function searchFreesoundAudio(query: string, apiKey: string, limit = 6): Promise<StockMediaItem[]> {
-  if (!apiKey) return [];
-  try {
-    const url = new URL('https://freesound.org/apiv2/search/text/');
-    url.searchParams.set('query', query);
-    url.searchParams.set('filter', 'license:"Creative Commons 0"');
-    url.searchParams.set('fields', 'id,name,username,url,duration,previews');
-    url.searchParams.set('page_size', String(limit));
-    url.searchParams.set('token', apiKey);
+async function searchFreesoundAudio(
+  query: string,
+  apiKey: string,
+  limit = 6
+): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number; error?: string }> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) return { items: [], ok: false };
 
-    const res = await fetch(url.toString(), { headers: { Accept: 'application/json' } });
-    if (!res.ok) return [];
+  const runOnce = async (q: string, filterExpr: string) => {
+    const url = new URL('https://freesound.org/apiv2/search/text/');
+    url.searchParams.set('query', q);
+    if (filterExpr) url.searchParams.set('filter', filterExpr);
+    url.searchParams.set('fields', 'id,name,username,url,duration,license,previews');
+    url.searchParams.set('page_size', String(limit));
+    url.searchParams.set('token', cleanKey);
+
+    const res = await fetchWithTimeout(url.toString(), {
+      headers: {
+        Authorization: `Token ${cleanKey}`,
+        Accept: 'application/json',
+        'User-Agent': USER_AGENT,
+      },
+    });
+    if (!res.ok) {
+      const errBody = (await res.text().catch(() => '')).slice(0, 140);
+      return { items: [] as StockMediaItem[], ok: false, status: res.status, error: errBody || `HTTP ${res.status}` };
+    }
     const data = (await res.json()) as {
       results?: Array<{
         id?: number;
@@ -607,6 +730,7 @@ async function searchFreesoundAudio(query: string, apiKey: string, limit = 6): P
         username?: string;
         url?: string;
         duration?: number;
+        license?: string;
         previews?: { 'preview-hq-mp3'?: string; 'preview-lq-mp3'?: string };
       }>;
     };
@@ -615,27 +739,83 @@ async function searchFreesoundAudio(query: string, apiKey: string, limit = 6): P
     for (const r of data.results || []) {
       const mediaUrl = r.previews?.['preview-hq-mp3'] || r.previews?.['preview-lq-mp3'] || '';
       if (!validateAllowedMediaUrl(mediaUrl)) continue;
-      const title = (r.name || 'Freesound CC0').slice(0, 90);
+      const title = (r.name || 'Freesound Audio').slice(0, 90);
+      const isCc0 = !r.license || /zero|cc0/i.test(r.license);
+      const licLabel = isCc0 ? 'CC0 (Freesound)' : 'CC BY 4.0 (Freesound)';
       out.push({
         id: `fs_${r.id || out.length}`,
         source: 'freesound',
         type: 'audio',
         title,
-        altText: `${title} (Freesound CC0 audio)`,
+        altText: `${title} (${licLabel})`,
         thumbUrl: '',
         mediaUrl,
         proxyThumbUrl: '',
         proxyMediaUrl: makeProxyUrl(mediaUrl),
-        license: 'CC0 (Freesound)',
+        license: licLabel,
         author: (r.username || 'Freesound creator').slice(0, 80),
         sourceUrl: r.url || 'https://freesound.org',
         durationSec: typeof r.duration === 'number' ? Math.round(r.duration) : undefined,
       });
     }
-    return out;
-  } catch {
-    return [];
+    return { items: out, ok: true, status: res.status };
+  };
+
+  try {
+    const first = await runOnce(query, 'license:"Creative Commons 0"');
+    if (!first.ok || first.items.length > 0) return first;
+    const shortQ = simplifyQueryToKeywords(query, 2);
+    if (shortQ) {
+      const second = await runOnce(shortQ, 'license:"Creative Commons 0"');
+      if (second.items.length > 0) return second;
+      return await runOnce(shortQ, 'license:"Attribution"');
+    }
+    return first;
+  } catch (err) {
+    return { items: [], ok: false, error: err instanceof Error ? err.message : 'Network error' };
   }
+}
+
+export async function testStockProviderKeys(keys: StockKeyConfig): Promise<StockProviderDiagnostic[]> {
+  const emptyRes = (error: string): StockSearchResult => ({ items: [], ok: false, error });
+  const [pixabayRes, pexelsRes, freesoundRes] = await Promise.all([
+    keys.pixabayApiKey
+      ? searchPixabayImages('nature mountain', keys.pixabayApiKey, 'landscape', 3)
+      : Promise.resolve(emptyRes('Not configured')),
+    keys.pexelsApiKey
+      ? searchPexelsImages('nature mountain', keys.pexelsApiKey, 'landscape', 3)
+      : Promise.resolve(emptyRes('Not configured')),
+    keys.freesoundApiKey
+      ? searchFreesoundAudio('ambient', keys.freesoundApiKey, 3)
+      : Promise.resolve(emptyRes('Not configured')),
+  ]);
+
+  return [
+    {
+      provider: 'pixabay',
+      configured: Boolean(keys.pixabayApiKey),
+      ok: Boolean(keys.pixabayApiKey && pixabayRes.ok),
+      status: pixabayRes.status,
+      count: pixabayRes.items.length,
+      error: pixabayRes.error,
+    },
+    {
+      provider: 'pexels',
+      configured: Boolean(keys.pexelsApiKey),
+      ok: Boolean(keys.pexelsApiKey && pexelsRes.ok),
+      status: pexelsRes.status,
+      count: pexelsRes.items.length,
+      error: pexelsRes.error,
+    },
+    {
+      provider: 'freesound',
+      configured: Boolean(keys.freesoundApiKey),
+      ok: Boolean(keys.freesoundApiKey && freesoundRes.ok),
+      status: freesoundRes.status,
+      count: freesoundRes.items.length,
+      error: freesoundRes.error,
+    },
+  ];
 }
 
 function orientationFitScore(item: StockMediaItem, orientation: StockOrientation): number {
@@ -654,11 +834,11 @@ export async function searchCopyrightFreeStock(opts: {
   orientation?: StockOrientation;
   includeVideo?: boolean;
   keys?: StockKeyConfig;
-}): Promise<{ items: StockMediaItem[]; providersUsed: string[] }> {
+}): Promise<{ items: StockMediaItem[]; providersUsed: string[]; diagnostics: StockProviderDiagnostic[] }> {
   const q = opts.query.trim().slice(0, 140);
   const orientation: StockOrientation = opts.orientation || 'landscape';
   const keys = opts.keys || {};
-  if (!q) return { items: [], providersUsed: [] };
+  if (!q) return { items: [], providersUsed: [], diagnostics: [] };
 
   if (opts.mediaType === 'audio') {
     const [openverse, freesound] = await Promise.all([
@@ -666,16 +846,28 @@ export async function searchCopyrightFreeStock(opts: {
       searchFreesoundAudio(q, keys.freesoundApiKey || '', 6),
     ]);
     const providersUsed = ['openverse-cc0'];
-    if (keys.freesoundApiKey) providersUsed.push('freesound-cc0');
-    return { items: [...freesound, ...openverse].slice(0, 10), providersUsed };
+    if (keys.freesoundApiKey && freesound.ok) providersUsed.push('freesound');
+    const diagnostics: StockProviderDiagnostic[] = [
+      { provider: 'openverse', configured: true, ok: openverse.ok, status: openverse.status, count: openverse.items.length },
+      {
+        provider: 'freesound',
+        configured: Boolean(keys.freesoundApiKey),
+        ok: freesound.ok,
+        status: freesound.status,
+        count: freesound.items.length,
+        error: freesound.error,
+      },
+    ];
+    return { items: [...freesound.items, ...openverse.items].slice(0, 10), providersUsed, diagnostics };
   }
 
   const wantVideo = Boolean(opts.includeVideo && (keys.pexelsApiKey || keys.pixabayApiKey));
 
+  const noVideo: StockSearchResult = { items: [], ok: false };
   const [pexelsVids, pixabayVids, pixabay, pexels, wikimedia, nasa, openverse] = await Promise.all([
-    wantVideo ? searchPexelsVideos(q, keys.pexelsApiKey || '', orientation, 2) : Promise.resolve([]),
-    wantVideo ? searchPixabayVideos(q, keys.pixabayApiKey || '', 2) : Promise.resolve([]),
-    searchPixabayImages(q, keys.pixabayApiKey || '', orientation, 5),
+    wantVideo ? searchPexelsVideos(q, keys.pexelsApiKey || '', orientation, 3) : Promise.resolve(noVideo),
+    wantVideo ? searchPixabayVideos(q, keys.pixabayApiKey || '', 3) : Promise.resolve(noVideo),
+    searchPixabayImages(q, keys.pixabayApiKey || '', orientation, 6),
     searchPexelsImages(q, keys.pexelsApiKey || '', orientation, 5),
     searchWikimediaImages(q, 5),
     searchNasaImages(q, 4),
@@ -683,16 +875,38 @@ export async function searchCopyrightFreeStock(opts: {
   ]);
 
   const providersUsed: string[] = [];
-  if (keys.pixabayApiKey) providersUsed.push('pixabay');
-  if (keys.pexelsApiKey) providersUsed.push('pexels');
-  if (wantVideo && (pexelsVids.length || pixabayVids.length)) providersUsed.push('stock-video');
+  if (keys.pixabayApiKey && pixabay.ok) providersUsed.push('pixabay');
+  if (keys.pexelsApiKey && pexels.ok) providersUsed.push('pexels');
+  if (wantVideo && (pexelsVids.items.length || pixabayVids.items.length)) providersUsed.push('stock-video');
   providersUsed.push('wikimedia-commons', 'nasa-library', 'openverse-commercial');
 
+  const diagnostics: StockProviderDiagnostic[] = [
+    {
+      provider: 'pixabay',
+      configured: Boolean(keys.pixabayApiKey),
+      ok: pixabay.ok || pixabayVids.ok,
+      status: pixabay.status ?? pixabayVids.status,
+      count: pixabay.items.length + pixabayVids.items.length,
+      error: pixabay.error || pixabayVids.error,
+    },
+    {
+      provider: 'pexels',
+      configured: Boolean(keys.pexelsApiKey),
+      ok: pexels.ok || pexelsVids.ok,
+      status: pexels.status ?? pexelsVids.status,
+      count: pexels.items.length + pexelsVids.items.length,
+      error: pexels.error || pexelsVids.error,
+    },
+    { provider: 'wikimedia', configured: true, ok: wikimedia.ok, status: wikimedia.status, count: wikimedia.items.length },
+    { provider: 'nasa', configured: true, ok: nasa.ok, status: nasa.status, count: nasa.items.length },
+    { provider: 'openverse', configured: true, ok: openverse.ok, status: openverse.status, count: openverse.items.length },
+  ];
+
   // Put matching-orientation photos & optional moving stock video clips at top
-  const photos = [...pexels, ...pixabay, ...wikimedia, ...openverse, ...nasa].sort(
+  const photos = [...pexels.items, ...pixabay.items, ...wikimedia.items, ...openverse.items, ...nasa.items].sort(
     (a, b) => orientationFitScore(b, orientation) - orientationFitScore(a, orientation)
   );
-  const videos = [...pexelsVids, ...pixabayVids].sort(
+  const videos = [...pexelsVids.items, ...pixabayVids.items].sort(
     (a, b) => orientationFitScore(b, orientation) - orientationFitScore(a, orientation)
   );
 
@@ -707,7 +921,7 @@ export async function searchCopyrightFreeStock(opts: {
     deduped.push(item);
     if (deduped.length >= 12) break;
   }
-  return { items: deduped, providersUsed };
+  return { items: deduped, providersUsed, diagnostics };
 }
 
 export async function proxyAllowlistedMedia(rawUrl: string): Promise<Response> {
@@ -724,14 +938,18 @@ export async function proxyAllowlistedMedia(rawUrl: string): Promise<Response> {
 
   for (let hop = 0; hop < 4; hop++) {
     try {
-      upstreamRes = await fetch(currentUrl.toString(), {
-        method: 'GET',
-        redirect: 'manual',
-        headers: {
-          'User-Agent': USER_AGENT,
-          Accept: 'image/webp,image/jpeg,image/png,audio/*,video/*,*/*;q=0.5',
+      upstreamRes = await fetchWithTimeout(
+        currentUrl.toString(),
+        {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            'User-Agent': USER_AGENT,
+            Accept: 'image/webp,image/jpeg,image/png,audio/*,video/*,*/*;q=0.5',
+          },
         },
-      });
+        14_000
+      );
     } catch {
       return new Response(JSON.stringify({ error: 'Failed to reach upstream stock media host.' }), {
         status: 502,

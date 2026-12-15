@@ -284,6 +284,78 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     }
   };
 
+  const testStockBtn = document.getElementById('adminTestStockBtn') as HTMLButtonElement | null;
+  if (testStockBtn) {
+    testStockBtn.onclick = async () => {
+      const user = hooks.getCurrentUser();
+      if (!user) return;
+      const resultEl = document.getElementById('adminStockTestResult');
+      const typedPixabay = (document.getElementById('adminCfgPixabayKey') as HTMLInputElement | null)?.value.trim() || '';
+      const typedPexels = (document.getElementById('adminCfgPexelsKey') as HTMLInputElement | null)?.value.trim() || '';
+      const typedFreesound = (document.getElementById('adminCfgFreesoundKey') as HTMLInputElement | null)?.value.trim() || '';
+      testStockBtn.disabled = true;
+      if (resultEl) {
+        resultEl.className = 'hint';
+        resultEl.textContent = 'Testing Pixabay, Pexels & Freesound API keys live…';
+      }
+      try {
+        const token = await user.getIdToken();
+        const res = await fetch('/api/admin-config', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            action: 'test_stock_keys',
+            pixabayApiKey: typedPixabay || undefined,
+            pexelsApiKey: typedPexels || undefined,
+            freesoundApiKey: typedFreesound || undefined,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          results?: Array<{
+            provider: string;
+            configured: boolean;
+            ok: boolean;
+            status?: number;
+            count: number;
+            error?: string;
+          }>;
+        };
+        if (!res.ok || !data.results) {
+          if (resultEl) {
+            resultEl.className = 'hint err-msg';
+            resultEl.textContent = data.error || 'Stock key test failed.';
+          }
+          return;
+        }
+        const summary = data.results
+          .map((r) => {
+            const label = r.provider.charAt(0).toUpperCase() + r.provider.slice(1);
+            if (!r.configured) return `${label}: Not set`;
+            if (r.ok) return `${label}: OK (${r.count} matches)`;
+            return `${label}: Error${r.status ? ` HTTP ${r.status}` : ''}${r.error ? ` (${r.error})` : ''}`;
+          })
+          .join(' · ');
+        const anyError = data.results.some((r) => r.configured && !r.ok);
+        if (resultEl) {
+          resultEl.className = anyError ? 'hint err-msg' : 'hint';
+          resultEl.textContent = summary;
+        }
+      } catch (err) {
+        if (resultEl) {
+          resultEl.className = 'hint err-msg';
+          resultEl.textContent = formatUiError(err, 'Could not reach server to test stock keys.');
+        }
+      } finally {
+        testStockBtn.disabled = false;
+      }
+    };
+  }
+
   const commitServerSettings = async (clearKey: boolean) => {
     const user = hooks.getCurrentUser();
     if (!user) return;
@@ -487,6 +559,10 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     const deployHookUrl = $<HTMLInputElement>('#adminVercelHook').value.trim();
     const persistVercelConnection = $<HTMLInputElement>('#adminVercelPersist').checked;
 
+    const typedPixabay = (document.getElementById('adminCfgPixabayKey') as HTMLInputElement | null)?.value.trim() || '';
+    const typedPexels = (document.getElementById('adminCfgPexelsKey') as HTMLInputElement | null)?.value.trim() || '';
+    const typedFreesound = (document.getElementById('adminCfgFreesoundKey') as HTMLInputElement | null)?.value.trim() || '';
+
     btn.disabled = true;
     setVercelStatus('Pushing environment variables directly to Vercel…');
     try {
@@ -500,6 +576,9 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
         body: JSON.stringify({
           action: 'push_vercel_env',
           geminiApiKey: typedKey || undefined,
+          pixabayApiKey: typedPixabay || undefined,
+          pexelsApiKey: typedPexels || undefined,
+          freesoundApiKey: typedFreesound || undefined,
           dailyFreeCharLimit,
           globalDailyFreeChars,
           vercelProject: vercelProject || undefined,

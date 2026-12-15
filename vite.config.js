@@ -1,6 +1,7 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import {
   ROUTES,
   ROUTE_BY_PATH,
@@ -8,6 +9,26 @@ import {
   normalizePathname,
   renderRouteHtml,
 } from './shared/routes-data.mjs';
+
+function readEnvFile(filename) {
+  try {
+    const raw = fsSync.readFileSync(path.resolve(process.cwd(), filename), 'utf-8');
+    const out = {};
+    for (const line of raw.split('\n')) {
+      const match = line.match(/^\s*([\w.-]+)\s*=\s*(.*)?\s*$/);
+      if (match) {
+        let v = match[2] || '';
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+          v = v.slice(1, -1);
+        }
+        out[match[1]] = v.trim();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 function createNodeWebReq(req, body) {
   const origin = `http://${req.headers.host || 'localhost:3000'}`;
@@ -23,26 +44,49 @@ function createNodeWebReq(req, body) {
 }
 
 function getLocalEnv() {
+  const localEnvFile = { ...readEnvFile('.env'), ...readEnvFile('.env.local') };
+  const fileEnv = loadEnv('development', process.cwd(), '');
+  const nodeEnv = typeof process !== 'undefined' ? process.env : {};
+  const candidates = [
+    localEnvFile.GEMINI_API_KEY,
+    fileEnv.GEMINI_API_KEY,
+    nodeEnv.GEMINI_API_KEY,
+    localEnvFile.GOOGLE_GENERATIVE_AI_API_KEY,
+    fileEnv.GOOGLE_GENERATIVE_AI_API_KEY,
+    nodeEnv.GOOGLE_GENERATIVE_AI_API_KEY,
+    localEnvFile.GOOGLE_API_KEY,
+    fileEnv.GOOGLE_API_KEY,
+    nodeEnv.GOOGLE_API_KEY,
+    localEnvFile.GEMINI_KEY,
+    fileEnv.GEMINI_KEY,
+    nodeEnv.GEMINI_KEY,
+  ];
+  let apiKey = '';
+  for (const c of candidates) {
+    const s = String(c || '').trim();
+    if (s && s !== 'MY_GEMINI_API_KEY' && !s.startsWith('YOUR_') && s.length >= 20) {
+      apiKey = s;
+      break;
+    }
+  }
+
   return {
-    GEMINI_API_KEY:
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
-      process.env.GEMINI_KEY,
-    GOOGLE_GENERATIVE_AI_API_KEY: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
-    GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
-    GEMINI_KEY: process.env.GEMINI_KEY,
-    DAILY_FREE_CHAR_LIMIT: process.env.DAILY_FREE_CHAR_LIMIT || '3000',
-    DAILY_FREE_AUTO_VIDEOS: process.env.DAILY_FREE_AUTO_VIDEOS || '3',
-    GLOBAL_DAILY_FREE_CHARS: process.env.GLOBAL_DAILY_FREE_CHARS || '100000',
-    FIREBASE_SERVICE_ACCOUNT_JSON: process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
-    PIXABAY_API_KEY: process.env.PIXABAY_API_KEY,
-    PEXELS_API_KEY: process.env.PEXELS_API_KEY,
-    FREESOUND_API_KEY: process.env.FREESOUND_API_KEY,
-    VERCEL_API_TOKEN: process.env.VERCEL_API_TOKEN,
-    VERCEL_PROJECT_ID: process.env.VERCEL_PROJECT_ID,
-    VERCEL_TEAM_ID: process.env.VERCEL_TEAM_ID,
-    VERCEL_DEPLOY_HOOK_URL: process.env.VERCEL_DEPLOY_HOOK_URL,
+    GEMINI_API_KEY: apiKey,
+    GOOGLE_GENERATIVE_AI_API_KEY: nodeEnv.GOOGLE_GENERATIVE_AI_API_KEY,
+    GOOGLE_API_KEY: nodeEnv.GOOGLE_API_KEY,
+    GEMINI_KEY: nodeEnv.GEMINI_KEY,
+    DAILY_FREE_CHAR_LIMIT: localEnvFile.DAILY_FREE_CHAR_LIMIT || fileEnv.DAILY_FREE_CHAR_LIMIT || nodeEnv.DAILY_FREE_CHAR_LIMIT || '3000',
+    DAILY_FREE_AUTO_VIDEOS: localEnvFile.DAILY_FREE_AUTO_VIDEOS || fileEnv.DAILY_FREE_AUTO_VIDEOS || nodeEnv.DAILY_FREE_AUTO_VIDEOS || '3',
+    DAILY_LIVE_FREE_SECONDS: localEnvFile.DAILY_LIVE_FREE_SECONDS || fileEnv.DAILY_LIVE_FREE_SECONDS || nodeEnv.DAILY_LIVE_FREE_SECONDS,
+    GLOBAL_DAILY_FREE_CHARS: localEnvFile.GLOBAL_DAILY_FREE_CHARS || fileEnv.GLOBAL_DAILY_FREE_CHARS || nodeEnv.GLOBAL_DAILY_FREE_CHARS || '100000',
+    FIREBASE_SERVICE_ACCOUNT_JSON: localEnvFile.FIREBASE_SERVICE_ACCOUNT_JSON || fileEnv.FIREBASE_SERVICE_ACCOUNT_JSON || nodeEnv.FIREBASE_SERVICE_ACCOUNT_JSON,
+    PIXABAY_API_KEY: localEnvFile.PIXABAY_API_KEY || fileEnv.PIXABAY_API_KEY || nodeEnv.PIXABAY_API_KEY,
+    PEXELS_API_KEY: localEnvFile.PEXELS_API_KEY || fileEnv.PEXELS_API_KEY || nodeEnv.PEXELS_API_KEY,
+    FREESOUND_API_KEY: localEnvFile.FREESOUND_API_KEY || fileEnv.FREESOUND_API_KEY || nodeEnv.FREESOUND_API_KEY,
+    VERCEL_API_TOKEN: localEnvFile.VERCEL_API_TOKEN || fileEnv.VERCEL_API_TOKEN || nodeEnv.VERCEL_API_TOKEN,
+    VERCEL_PROJECT_ID: localEnvFile.VERCEL_PROJECT_ID || fileEnv.VERCEL_PROJECT_ID || nodeEnv.VERCEL_PROJECT_ID,
+    VERCEL_TEAM_ID: localEnvFile.VERCEL_TEAM_ID || fileEnv.VERCEL_TEAM_ID || nodeEnv.VERCEL_TEAM_ID,
+    VERCEL_DEPLOY_HOOK_URL: localEnvFile.VERCEL_DEPLOY_HOOK_URL || fileEnv.VERCEL_DEPLOY_HOOK_URL || nodeEnv.VERCEL_DEPLOY_HOOK_URL,
   };
 }
 

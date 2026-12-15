@@ -1,5 +1,5 @@
 export type MusicMood = 'none' | 'documentary' | 'calm' | 'mystery' | 'uplifting' | 'spiritual' | 'dramatic';
-export type SfxCue = 'none' | 'whoosh' | 'chime' | 'impact' | 'riser';
+export type SfxCue = 'none' | 'whoosh' | 'chime' | 'impact' | 'riser' | 'pop' | 'sparkle' | 'boing';
 
 export interface SceneAudioInput {
   pcmBytes: Uint8Array;
@@ -8,6 +8,7 @@ export interface SceneAudioInput {
   sfxCue: SfxCue;
   hasCallout?: boolean;
   hasSecondaryCutaway?: boolean;
+  hasSpeakerSwitch?: boolean;
 }
 
 export interface MixedTimelineScene {
@@ -289,6 +290,59 @@ function scheduleSfxCue(
     ag.connect(dest);
     air.start(startT);
     air.stop(startT + 0.82);
+    return;
+  }
+
+  if (cue === 'pop') {
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(340, t);
+    osc.frequency.exponentialRampToValueAtTime(980, t + 0.065);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.28 * gainAmount, t + 0.009);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+    osc.connect(g);
+    g.connect(dest);
+    osc.start(t);
+    osc.stop(t + 0.16);
+    return;
+  }
+
+  if (cue === 'sparkle') {
+    const notes = [880, 1174.66, 1567.98, 2093.0];
+    notes.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = f;
+      const g = ctx.createGain();
+      const nt = t + idx * 0.055;
+      g.gain.setValueAtTime(0.0001, nt);
+      g.gain.linearRampToValueAtTime(0.11 * gainAmount, nt + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, nt + 0.42);
+      osc.connect(g);
+      g.connect(dest);
+      osc.start(nt);
+      osc.stop(nt + 0.45);
+    });
+    return;
+  }
+
+  if (cue === 'boing') {
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(185, t);
+    osc.frequency.exponentialRampToValueAtTime(490, t + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(260, t + 0.28);
+    osc.frequency.exponentialRampToValueAtTime(340, t + 0.42);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.24 * gainAmount, t + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.52);
+    osc.connect(g);
+    g.connect(dest);
+    osc.start(t);
+    osc.stop(t + 0.55);
   }
 }
 
@@ -580,6 +634,10 @@ export async function mixAutomationAudio(opts: {
       // Subtle tactile pop synced when Vox/Rathee-style highlight callout card enters
       if (sc.hasCallout && seg.durationSec > 2.2) {
         scheduleMicroPop(offline, sfxBus, seg.startSec + 0.68, 520, 880, 0.13);
+      }
+      // Subtle character-turn comic pop in 2-character cartoon dialogue
+      if (sc.hasSpeakerSwitch && i > 0) {
+        scheduleMicroPop(offline, sfxBus, seg.speechStartSec - 0.05, 420, 740, 0.12);
       }
       // Ultra-soft air transition synced with mid-scene B-roll cutaway
       if (sc.hasSecondaryCutaway && seg.durationSec > 3.5) {

@@ -902,16 +902,39 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
       </div>
     </div>
 
+    <section class="card auto-mode-hero-card" id="autoModeSelectorCard" aria-labelledby="autoModeHeading">
+      <div class="auto-mode-hero-head">
+        <div>
+          <h2 id="autoModeHeading">1. Select Video Mode (Animated Cartoon vs Visual Documentary)</h2>
+          <p id="autoModeHint" class="hint" role="status" aria-live="polite">2-Character Cartoon Dialogue: Host &amp; Companion talk back and forth inside painted 2.5D worlds with 2 separate voices, Wide/Medium/Close-Up camera angles, real-time lip-sync &amp; kinetic captions.</p>
+        </div>
+      </div>
+      <div class="row auto-mode-select-row">
+        <div>
+          <label for="autoVisualMode">Choose what you want to create</label>
+          <select id="autoVisualMode" aria-describedby="autoModeHint">
+            <option value="cartoon-dialogue" selected>Animated Cartoon Dialogue (2 Characters Talking + 2.5D World + Lip-Sync)</option>
+            <option value="cartoon-story">Animated Cartoon Story (Solo Host + 2.5D Depth World + Lip-Sync)</option>
+            <option value="documentary">Visual Documentary Video (Stock Photos &amp; Moving Video B-Roll)</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
     <section class="card" id="autoPresetsCard" aria-labelledby="autoPresetsHeading">
       <div class="auto-presets-head">
         <div>
-          <h2 id="autoPresetsHeading">Quick 1-Tap Documentary Templates (Optional)</h2>
-          <p class="hint">Pick a style template to auto-fill voice delivery, copyright-free music, transition pacing, and video format—then just enter your topic and press Build.</p>
+          <h2 id="autoPresetsHeading">Quick 1-Tap Studio Templates (Optional)</h2>
+          <p class="hint">Pick a style template to auto-fill mode, dual cartoon voices, copyright-free music, transition pacing, and video format—then just enter your topic and press Build.</p>
         </div>
       </div>
-      <div id="autoPresetsBar" class="auto-presets-grid" role="group" aria-label="1-tap documentary style presets">
-        <button type="button" class="auto-preset-btn" data-preset="rathee_explainer" aria-pressed="true">Explainer Documentary (16:9)</button>
-        <button type="button" class="auto-preset-btn" data-preset="shorts_reel" aria-pressed="false">YouTube Shorts / Reels (9:16)</button>
+      <div id="autoPresetsBar" class="auto-presets-grid" role="group" aria-label="1-tap animated cartoon and documentary presets">
+        <button type="button" class="auto-preset-btn" data-preset="cartoon_dialogue_shorts" aria-pressed="true">2-Character Cartoon Shorts (9:16)</button>
+        <button type="button" class="auto-preset-btn" data-preset="cartoon_dialogue_show" aria-pressed="false">2-Character Cartoon Show (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="cartoon_shorts" aria-pressed="false">Solo Cartoon Shorts (9:16)</button>
+        <button type="button" class="auto-preset-btn" data-preset="cartoon_explainer" aria-pressed="false">Solo Cartoon Explainer (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="rathee_explainer" aria-pressed="false">Explainer Documentary (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="shorts_reel" aria-pressed="false">Visual Shorts / Reels (9:16)</button>
         <button type="button" class="auto-preset-btn" data-preset="history_mystery" aria-pressed="false">History &amp; Mystery (16:9)</button>
         <button type="button" class="auto-preset-btn" data-preset="science_space" aria-pressed="false">Science &amp; Space (16:9)</button>
         <button type="button" class="auto-preset-btn" data-preset="calm_story" aria-pressed="false">Reflective Storyteller (16:9)</button>
@@ -920,12 +943,12 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
 
     <div class="auto-workbench-grid">
       <div class="card" id="autoPlannerCard">
-        <h2>1. Complete Video Setup</h2>
+        <h2>2. Topic, Voices &amp; Studio Setup</h2>
         <div class="row">
           <div>
             <label for="autoInputMode">Input mode</label>
             <select id="autoInputMode">
-              <option value="topic" selected>Write AI documentary strictly from my Topic</option>
+              <option value="topic" selected>Write AI script strictly from my Topic</option>
               <option value="script">Use &amp; structure my own Script / Notes</option>
             </select>
           </div>
@@ -952,13 +975,13 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
         </div>
 
         <div id="autoTopicWrap">
-          <label for="autoTopicInput">Documentary topic or exact question</label>
-          <input id="autoTopicInput" type="text" dir="auto" maxlength="400" placeholder="Example: James Webb Space Telescope discoveries in Urdu, or History of Zero">
+          <label for="autoTopicInput">Topic or story idea</label>
+          <input id="autoTopicInput" type="text" dir="auto" maxlength="400" placeholder="Example: Why 90% of people quit YouTube too early, or James Webb discoveries in Urdu">
         </div>
 
         <div id="autoScriptWrap" hidden>
-          <label for="autoScriptInput">Paste your own documentary script</label>
-          <textarea id="autoScriptInput" rows="5" dir="auto" maxlength="12000" placeholder="Paste your Urdu or English documentary paragraphs here..."></textarea>
+          <label for="autoScriptInput">Paste your own script or dialogue notes</label>
+          <textarea id="autoScriptInput" rows="5" dir="auto" maxlength="12000" placeholder="Paste your Urdu or English paragraphs here..."></textarea>
           <div class="btn-group compact-actions">
             <button id="autoSplitLocalBtn" type="button" class="sec">Split My Script Locally (Skip AI Script Quota)</button>
           </div>
@@ -966,8 +989,12 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
 
         <div class="row">
           <div>
-            <label for="autoVoiceSelect">Narrator voice</label>
+            <label for="autoVoiceSelect">Host voice (Character 1 / Narrator)</label>
             <select id="autoVoiceSelect"></select>
+          </div>
+          <div id="autoVoice2Wrap">
+            <label for="autoVoice2Select">Companion voice (Character 2)</label>
+            <select id="autoVoice2Select"></select>
           </div>
           <div>
             <label for="autoModelSelect">Voice model</label>
@@ -998,10 +1025,10 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           <div>
             <label for="autoMusicMood">Copyright-free music mood</label>
             <select id="autoMusicMood">
-              <option value="documentary" selected>Investigative Documentary Pulse (0% Copyright Risk)</option>
+              <option value="uplifting" selected>Uplifting Animated &amp; Tech Progress (0% Copyright Risk)</option>
+              <option value="documentary">Investigative Documentary Pulse (0% Copyright Risk)</option>
               <option value="calm">Calm Educational Ambient Pad</option>
               <option value="mystery">Mystery &amp; Deep History Tension</option>
-              <option value="uplifting">Uplifting Science &amp; Tech Progress</option>
               <option value="spiritual">Serene Spiritual / Reflective</option>
               <option value="dramatic">Dramatic Cinema Underscore</option>
               <option value="__stock_cc0__">Search Online CC0 Public-Domain Music Track…</option>
@@ -1013,17 +1040,17 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
             <label for="autoMusicVol">Music volume (auto-ducks under voice)</label>
             <select id="autoMusicVol">
               <option value="0.2">Subtle (20%)</option>
-              <option value="0.4" selected>Balanced Documentary (40%)</option>
+              <option value="0.4" selected>Balanced Studio Mix (40%)</option>
               <option value="0.65">Prominent Bed (65%)</option>
               <option value="0">Muted (0%)</option>
             </select>
           </div>
           <div>
-            <label for="autoSfxVol">Sound effects level (SFX)</label>
+            <label for="autoSfxVol">Sound effects level (Cartoon Pops &amp; Whooshes)</label>
             <select id="autoSfxVol">
               <option value="0.3">Gentle (30%)</option>
-              <option value="0.5" selected>Broadcast Standard (50%)</option>
-              <option value="0.75">Punchy YouTube Style (75%)</option>
+              <option value="0.5">Broadcast Standard (50%)</option>
+              <option value="0.75" selected>Punchy YouTube Style (75%)</option>
               <option value="0">Off (0%)</option>
             </select>
           </div>
@@ -1050,8 +1077,8 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           <div>
             <label for="autoTransitionMode">Editing &amp; transition style</label>
             <select id="autoTransitionMode">
-              <option value="__auto__" selected>Pro Dynamic Mix (Auto transitions &amp; B-roll cuts)</option>
-              <option value="crossfade">Smooth Documentary Crossfades</option>
+              <option value="__auto__" selected>Pro Dynamic Mix (Auto transitions &amp; camera angles)</option>
+              <option value="crossfade">Smooth Crossfades</option>
               <option value="zoom-reveal">Cinematic Zoom Reveals</option>
               <option value="slide-left">Dynamic Slide Push Cuts</option>
               <option value="dip-black">Dramatic Dip-to-Black Chapters</option>
@@ -1060,8 +1087,8 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           <div>
             <label for="autoAspectSelect">Video format &amp; layout</label>
             <select id="autoAspectSelect">
-              <option value="16:9" selected>1280×720 YouTube Landscape (16:9)</option>
-              <option value="9:16">720×1280 Shorts / Reels Vertical (9:16)</option>
+              <option value="9:16" selected>720×1280 Shorts / Reels Vertical (9:16)</option>
+              <option value="16:9">1280×720 YouTube Landscape (16:9)</option>
               <option value="1:1">720×720 Square Social Video (1:1)</option>
             </select>
           </div>
@@ -1069,7 +1096,7 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
 
         <label class="inline-check">
           <input id="autoIncludeStockVideo" type="checkbox" checked>
-          <span>Include moving copyright-free stock video clips (MP4 B-roll when Pexels/Pixabay key is set)</span>
+          <span>Include moving copyright-free stock video clips (in Visual Documentary mode)</span>
         </label>
         <label class="inline-check">
           <input id="autoShowIntroCard" type="checkbox" checked>
@@ -1088,6 +1115,10 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           <span>Burn in high-contrast RTL Urdu / LTR English synced captions</span>
         </label>
         <label class="inline-check">
+          <input id="autoKineticCaptions" type="checkbox" checked>
+          <span>Highlight spoken words live (Karaoke kinetic captions for higher Shorts retention)</span>
+        </label>
+        <label class="inline-check">
           <input id="autoChimeEnabled" type="checkbox" checked>
           <span>Play subtle completion chime for screen-reader creators when finished</span>
         </label>
@@ -1102,7 +1133,7 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
       </div>
 
       <aside class="card auto-live-status-card" id="autoLiveStatusCard" aria-labelledby="autoLiveHeading">
-        <h2 id="autoLiveHeading">2. Live Build Status &amp; Export</h2>
+        <h2 id="autoLiveHeading">3. Live Build Status &amp; Export</h2>
         <p id="autoRenderStatus" class="auto-live-headline" role="status" aria-live="polite">Choose your options on the left and press Create &amp; Render Complete Video. Everything runs automatically.</p>
         <progress id="autoRenderProgress" value="0" max="100" aria-label="Video automation render progress" hidden></progress>
 

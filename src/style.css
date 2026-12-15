@@ -2014,6 +2014,25 @@ table.format-table tbody tr:last-child td {
   font-variant-numeric: tabular-nums;
 }
 
+.auto-mode-hero-card {
+  border-left: 5px solid var(--pri);
+  background: var(--surface-alt);
+}
+
+.auto-mode-hero-head h2 {
+  margin: 0 0 6px;
+}
+
+.auto-mode-select-row {
+  margin-top: 8px;
+}
+
+.auto-mode-select-row select {
+  font-weight: 700;
+  border-width: 2px;
+  border-color: var(--pri);
+}
+
 .auto-presets-head h2 {
   margin: 0 0 4px;
 }
