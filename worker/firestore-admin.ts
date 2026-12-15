@@ -629,6 +629,7 @@ export interface ServerRuntimeConfig {
   pixabayApiKey?: string;
   pexelsApiKey?: string;
   freesoundApiKey?: string;
+  openrouterApiKey?: string;
   updatedBy: string;
   updatedAt?: string;
 }
@@ -669,6 +670,7 @@ export async function getFirestoreServerConfig(
     pixabayApiKey: readStr(f, 'pixabayApiKey', ''),
     pexelsApiKey: readStr(f, 'pexelsApiKey', ''),
     freesoundApiKey: readStr(f, 'freesoundApiKey', ''),
+    openrouterApiKey: readStr(f, 'openrouterApiKey', ''),
     updatedBy: readStr(f, 'updatedBy', ''),
     updatedAt,
   };
@@ -705,6 +707,7 @@ export async function saveFirestoreServerConfig(
         pixabayApiKey: { stringValue: (cfg.pixabayApiKey || '').slice(0, 256) },
         pexelsApiKey: { stringValue: (cfg.pexelsApiKey || '').slice(0, 256) },
         freesoundApiKey: { stringValue: (cfg.freesoundApiKey || '').slice(0, 256) },
+        openrouterApiKey: { stringValue: (cfg.openrouterApiKey || '').slice(0, 256) },
         updatedBy: { stringValue: cfg.updatedBy.slice(0, 254) },
         updatedAt: { timestampValue: nowIso },
       },

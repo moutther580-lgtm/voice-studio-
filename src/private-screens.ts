@@ -119,7 +119,7 @@ export const CONVERTER_WORKSPACE_HTML = `
       </details>
 
       <details class="panel" id="byokPanel">
-        <summary id="byokSummary">Own Gemini API Key (optional Unlimited Mode)</summary>
+        <summary id="byokSummary">Own Gemini &amp; OpenRouter API Keys (Unlimited &amp; Backup Mode)</summary>
         <label class="inline-check">
           <input id="byokEnabled" type="checkbox">
           <span>Use My Own Free Gemini API Key (Unlimited Mode)</span>
@@ -130,10 +130,25 @@ export const CONVERTER_WORKSPACE_HTML = `
           <div class="btn-group">
             <button id="byokToggleVis" type="button" class="sec" aria-pressed="false">Show key</button>
             <button id="byokClear" type="button" class="sec">Clear saved key</button>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free Gemini API Key ↗</a>
           </div>
         </div>
-        <p id="byokHint" class="hint">Saved strictly in your browser’s localStorage and never sent to Firebase or our server. When enabled with a valid key, speech requests go directly from your browser to Google's Gemini API and bypass the 3,000-character daily limit. Leave unchecked to use the built-in free allowance.</p>
+        <p id="byokHint" class="hint">Saved strictly in your browser’s localStorage and never stored on our server. When enabled with a valid key, requests go directly from your browser and bypass the 3,000-character daily limit. Leave unchecked to use the built-in free allowance. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Get a free Gemini key ↗</a></p>
         <p id="byokStatus" class="hint" role="status" aria-live="polite"></p>
+
+        <hr class="divider">
+
+        <div id="openrouterFallbackWrap">
+          <label for="openrouterKey">Optional OpenRouter API Key (automatic backup when Gemini has high demand — Podcast, Translation &amp; Cartoon Dialogue)</label>
+          <input id="openrouterKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-..." aria-describedby="openrouterHint">
+          <div class="btn-group">
+            <button id="openrouterToggleVis" type="button" class="sec" aria-pressed="false">Show key</button>
+            <button id="openrouterClear" type="button" class="sec">Clear OpenRouter key</button>
+            <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free OpenRouter API Key ↗</a>
+          </div>
+          <p id="openrouterHint" class="hint">Saved locally in your browser. If Gemini returns high-demand (503) or rate-limit errors while writing Podcast scripts, translations, or Cartoon storyboards, Voice Studio switches automatically to OpenRouter free/fast models.</p>
+          <p id="openrouterStatus" class="hint" role="status" aria-live="polite"></p>
+        </div>
       </details>
 
       <details class="panel">
@@ -340,12 +355,20 @@ export const ADMIN_PANEL_HTML = `
   <div class="card" id="adminServerConfigCard">
     <h2>Server API Key, Limits &amp; Direct Vercel Env Push</h2>
     <p class="hint">Paste a Gemini API key (free or paid) and press <strong>Save &amp; Push API Key to Server</strong>. It pushes straight to your backend &amp; Vercel environment variables and clears immediately from this input—leaving your personal browser key in Step 1 untouched.</p>
-    <p class="hint" id="adminMaskedKeysInfo">Active Admin Key: Loading… · Host Env Key: Loading…</p>
+    <p class="hint" id="adminMaskedKeysInfo">Active Admin Key: Loading… · Host Env Key: Loading… · OpenRouter Fallback: Loading…</p>
 
     <label for="adminCfgApiKey">Shared Server Gemini API Key (leave blank to keep current server key)</label>
     <div class="input-inline-row">
       <input id="adminCfgApiKey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza… paste new Gemini key to push straight to server">
       <button id="adminToggleKeyVis" type="button" class="sec">Show</button>
+      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free Gemini Key ↗</a>
+    </div>
+
+    <label for="adminCfgOpenrouterKey">Shared Server OpenRouter API Key (optional backup for high-demand 503 on Podcast &amp; Cartoon Dialogue)</label>
+    <div class="input-inline-row">
+      <input id="adminCfgOpenrouterKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-… optional server OpenRouter key">
+      <button id="adminToggleOrKeyVis" type="button" class="sec">Show</button>
+      <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free OpenRouter Key ↗</a>
     </div>
 
     <div class="row">

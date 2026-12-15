@@ -205,6 +205,7 @@ export interface AutomationMountHooks {
   getCurrentUser: () => User | null;
   isByokActive: () => boolean;
   getByokKey: () => string;
+  getOpenrouterKey?: () => string;
   navigateToPage: (pageId: string, moveFocus?: boolean) => void;
 }
 
@@ -230,8 +231,25 @@ function ensureSentenceStop(raw: string): string {
   return `${clean}${isUrduOrArabic ? '۔' : '.'}`;
 }
 
+const AUTO_OPENROUTER_MODELS = [
+  'google/gemini-2.5-flash',
+  'openai/gpt-4o-mini',
+  'meta-llama/llama-3.3-70b-instruct:free',
+  'qwen/qwen-2.5-72b-instruct',
+  'openrouter/free',
+];
+
+function stripAutoJsonFences(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('```')) {
+    return trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  }
+  return trimmed;
+}
+
 async function fetchDirectByokStoryboard(opts: {
   apiKey: string;
+  openrouterKey?: string;
   mode: 'topic' | 'script';
   visualMode: AutoVisualMode;
   topic: string;
@@ -316,51 +334,121 @@ async function fetchDirectByokStoryboard(opts: {
     required: ['videoTitle', 'youtubeDescription', 'suggestedStyle', 'suggestedMusicMood', 'scenes'],
   };
 
-  const candidates = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
-  let res: Response | null = null;
-  let raw = '';
-  for (const m of candidates) {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': opts.apiKey,
-      },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: sys }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema: schema,
-        },
-      }),
-    });
-    raw = await res.text();
-    if (res.ok || res.status !== 404) break;
-  }
-
-  if (!res || !res.ok) {
-    let msg = `Gemini API error (${res?.status || 500}).`;
-    try {
-      const parsed = JSON.parse(raw) as { error?: { message?: string } };
-      if (parsed.error?.message) msg = parsed.error.message;
-    } catch {
-      // Ignore
-    }
-    throw new Error(msg);
-  }
-
-  const parsed = JSON.parse(raw) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const jsonText = (parsed.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
-  return JSON.parse(jsonText) as {
+  type PlanShape = {
     videoTitle: string;
     youtubeDescription: string;
     suggestedStyle: string;
     suggestedMusicMood: string;
     scenes: Array<Record<string, string>>;
   };
+
+  const candidates = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  let res: Response | null = null;
+  let raw = '';
+  let lastErrMsg = '';
+
+  if (opts.apiKey.trim()) {
+    for (const m of candidates) {
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': opts.apiKey.trim(),
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: sys }] },
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema: schema,
+            },
+          }),
+        });
+      } catch {
+        res = null;
+        lastErrMsg = 'Network error reaching Google Gemini API.';
+        continue;
+      }
+      raw = await res.text();
+      if (res.ok) {
+        try {
+          const parsed = JSON.parse(raw) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const jsonText = (parsed.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+          if (jsonText) {
+            return JSON.parse(stripAutoJsonFences(jsonText)) as PlanShape;
+          }
+        } catch {
+          // Try next model on malformed output
+        }
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(raw) as { error?: { message?: string } };
+        if (parsed.error?.message) lastErrMsg = parsed.error.message;
+      } catch {
+        lastErrMsg = `Gemini API error (${res.status}).`;
+      }
+      if (![404, 429, 500, 502, 503, 504].includes(res.status)) {
+        break;
+      }
+    }
+  }
+
+  const orKey = (opts.openrouterKey || '').trim();
+  if (orKey) {
+    let orErrMsg = '';
+    for (const orModel of AUTO_OPENROUTER_MODELS) {
+      try {
+        const orRes = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${orKey}`,
+            'HTTP-Referer': window.location.origin,
+            'X-Title': 'Voice Studio',
+          },
+          body: JSON.stringify({
+            model: orModel,
+            messages: [
+              {
+                role: 'system',
+                content: `${sys}\n\nRespond ONLY with valid raw JSON matching this schema (no markdown fences): ${JSON.stringify(schema)}`,
+              },
+              { role: 'user', content: prompt },
+            ],
+            response_format: { type: 'json_object' },
+            temperature: 0.7,
+          }),
+        });
+        const orRaw = await orRes.text();
+        if (orRes.ok) {
+          const orParsed = JSON.parse(orRaw) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const jsonText = (orParsed.choices?.[0]?.message?.content || '').trim();
+          if (jsonText) {
+            return JSON.parse(stripAutoJsonFences(jsonText)) as PlanShape;
+          }
+          continue;
+        }
+        try {
+          const ep = JSON.parse(orRaw) as { error?: { message?: string } };
+          orErrMsg = ep.error?.message || `OpenRouter HTTP ${orRes.status}`;
+        } catch {
+          orErrMsg = `OpenRouter HTTP ${orRes.status}`;
+        }
+        if (orRes.status === 401 || orRes.status === 403) break;
+      } catch {
+        orErrMsg = 'Network error reaching OpenRouter.';
+      }
+    }
+    if (!lastErrMsg) lastErrMsg = orErrMsg;
+  }
+
+  throw new Error(lastErrMsg || `Storyboard planning failed (${res?.status || 503}).`);
 }
 
 async function synthesizeSceneVoice(opts: {
@@ -376,17 +464,27 @@ async function synthesizeSceneVoice(opts: {
   if (opts.useByok && opts.byokKey) {
     const models = getModelFallbackOrder(opts.model);
     let lastErr = 'TTS failed';
-    for (const m of models) {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-        method: 'POST',
-        signal: opts.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': opts.byokKey,
-        },
-        body: JSON.stringify(buildBody(m, opts.voice, opts.style, opts.text)),
-      });
-      if (res.status === 404) continue;
+    for (let i = 0; i < models.length; i++) {
+      const m = models[i];
+      if (opts.signal?.aborted) throw new Error('Video build cancelled.');
+      let res: Response;
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          method: 'POST',
+          signal: opts.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': opts.byokKey,
+          },
+          body: JSON.stringify(buildBody(m, opts.voice, opts.style, opts.text)),
+        });
+      } catch (e) {
+        if (opts.signal?.aborted || (e instanceof Error && e.name === 'AbortError')) {
+          throw new Error('Video build cancelled.');
+        }
+        lastErr = 'Network error reaching Google Gemini API.';
+        continue;
+      }
       const bodyText = await res.text();
       if (!res.ok) {
         lastErr = `Gemini TTS error (${res.status}).`;
@@ -396,6 +494,15 @@ async function synthesizeSceneVoice(opts: {
         } catch {
           // Ignore
         }
+        if (res.status === 401 || res.status === 403 || res.status === 400) {
+          throw new Error(lastErr);
+        }
+        if ([404, 429, 500, 502, 503, 504].includes(res.status)) {
+          if (i + 1 < models.length && (res.status === 429 || res.status === 503)) {
+            await new Promise((r) => window.setTimeout(r, 250));
+          }
+          continue;
+        }
         throw new Error(lastErr);
       }
       const parsed = JSON.parse(bodyText) as {
@@ -404,7 +511,10 @@ async function synthesizeSceneVoice(opts: {
       const inline = (parsed.candidates?.[0]?.content?.parts || [])
         .map((p) => p.inlineData)
         .find((d) => d && d.data);
-      if (!inline) throw new Error('Speech model returned no audio.');
+      if (!inline) {
+        lastErr = 'Speech model returned no audio.';
+        continue;
+      }
       const dec = toPcm(inline);
       return { pcm: dec.pcm, sampleRate: dec.rate };
     }
@@ -425,7 +535,13 @@ async function synthesizeSceneVoice(opts: {
       text: opts.text,
     }),
   });
-  const data = (await res.json()) as { audio?: InlineAudioData; error?: string };
+  const rawText = await res.text();
+  let data: { audio?: InlineAudioData; error?: string } = {};
+  try {
+    data = JSON.parse(rawText) as { audio?: InlineAudioData; error?: string };
+  } catch {
+    throw new Error(`Speech server returned invalid response (${res.status}).`);
+  }
   if (!res.ok || !data.audio) {
     throw new Error(data.error || `Speech generation failed (${res.status}).`);
   }
@@ -570,6 +686,8 @@ async function synthesizeSceneGroupBatches(opts: {
   const totalScenesCount = opts.scenes.length;
   let completedScenesCount = 0;
   let completedBatchesCount = 0;
+  let realVoiceCount = 0;
+  let lastVoiceErr = '';
 
   opts.onBatchProgress?.({
     phase: 'synthesizing',
@@ -620,12 +738,18 @@ async function synthesizeSceneGroupBatches(opts: {
         group.map((s) => s.narrationText)
       );
 
+      realVoiceCount += group.length;
       groupSlices = group.map((_, i) => ({
         pcmBytes: perSceneSlices[i] || new Uint8Array(0),
         sampleRate,
       }));
-    } catch {
+    } catch (batchErr) {
       if (opts.signal.aborted) throw new Error('Video build cancelled.');
+      const batchMsg = batchErr instanceof Error ? batchErr.message : String(batchErr || 'Voice synthesis failed.');
+      lastVoiceErr = batchMsg;
+      if (/quota|balance|credit|invalid|permission|BACKEND_KEY_MISSING/i.test(batchMsg)) {
+        throw new Error(batchMsg);
+      }
 
       // Robust error recovery: decompose multi-scene batch into individual scene syntheses
       if (group.length > 1) {
@@ -656,15 +780,17 @@ async function synthesizeSceneGroupBatches(opts: {
               text: scText,
               signal: opts.signal,
             });
+            realVoiceCount++;
             decomposedSlices.push({ pcmBytes: single.pcm, sampleRate: single.sampleRate });
-          } catch {
+          } catch (scErr) {
+            lastVoiceErr = scErr instanceof Error ? scErr.message : String(scErr || lastVoiceErr);
             // Graceful fallback for single stubborn scene: 1.2s silent PCM so rendering succeeds
             decomposedSlices.push({ pcmBytes: createSilentPcm(24000, 1.2), sampleRate: 24000 });
           }
         }
         groupSlices = decomposedSlices;
       } else {
-        // Single scene batch failed after retries: fallback to silent PCM rather than halting build
+        // Single scene batch failed after retries: fallback to silent PCM rather than halting partial video
         groupSlices = [{ pcmBytes: createSilentPcm(24000, 1.2), sampleRate: 24000 }];
       }
     }
@@ -685,6 +811,10 @@ async function synthesizeSceneGroupBatches(opts: {
 
     return groupSlices;
   });
+
+  if (totalScenesCount > 0 && realVoiceCount === 0) {
+    throw new Error(lastVoiceErr || 'Voice synthesis failed for all scenes.');
+  }
 
   const out: Array<{ pcmBytes: Uint8Array; sampleRate: number }> = [];
   for (const groupSlice of batchOutputs) {
@@ -891,6 +1021,66 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   const ytTitleInput = document.getElementById('autoYtTitle') as HTMLInputElement | null;
   const ytDescTextarea = document.getElementById('autoYtDesc') as HTMLTextAreaElement | null;
   const copyYtPackBtn = document.getElementById('autoCopyYtPackBtn') as HTMLButtonElement | null;
+
+  const autoOrInp = document.getElementById('autoOpenrouterKey') as HTMLInputElement | null;
+  const autoOrVisBtn = document.getElementById('autoOpenrouterToggleVis') as HTMLButtonElement | null;
+  const autoOrClearBtn = document.getElementById('autoOpenrouterClear') as HTMLButtonElement | null;
+  const autoOrStatus = document.getElementById('autoOpenrouterStatus');
+
+  const getActiveOpenrouterKey = (): string => {
+    const typed = autoOrInp?.value.trim() || '';
+    if (typed) return typed;
+    try {
+      const storedRaw = localStorage.getItem('vs.openrouterKey') || '';
+      if (storedRaw) {
+        try {
+          const parsed = JSON.parse(storedRaw);
+          if (typeof parsed === 'string' && parsed.trim()) return parsed.trim();
+        } catch {
+          if (storedRaw.trim()) return storedRaw.trim();
+        }
+      }
+    } catch {
+      // Ignore
+    }
+    return (hooks.getOpenrouterKey?.() || '').trim();
+  };
+
+  if (autoOrInp) {
+    autoOrInp.value = getActiveOpenrouterKey();
+    autoOrInp.addEventListener('input', () => {
+      const val = autoOrInp.value.trim();
+      try {
+        localStorage.setItem('vs.openrouterKey', JSON.stringify(val));
+      } catch {
+        // Ignore
+      }
+      if (autoOrStatus) {
+        autoOrStatus.textContent = val
+          ? 'OpenRouter key saved locally in browser. Active automatically if Gemini hits high demand.'
+          : 'OpenRouter key cleared.';
+      }
+    });
+  }
+  if (autoOrVisBtn && autoOrInp) {
+    autoOrVisBtn.onclick = () => {
+      const show = autoOrInp.type === 'password';
+      autoOrInp.type = show ? 'text' : 'password';
+      autoOrVisBtn.setAttribute('aria-pressed', String(show));
+      autoOrVisBtn.textContent = show ? 'Hide' : 'Show';
+    };
+  }
+  if (autoOrClearBtn && autoOrInp) {
+    autoOrClearBtn.onclick = () => {
+      autoOrInp.value = '';
+      try {
+        localStorage.setItem('vs.openrouterKey', JSON.stringify(''));
+      } catch {
+        // Ignore
+      }
+      if (autoOrStatus) autoOrStatus.textContent = 'OpenRouter key removed from browser storage.';
+    };
+  }
 
   if (!scenesContainer) return;
 
@@ -1853,9 +2043,11 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     };
 
     try {
+      const activeOrKey = getActiveOpenrouterKey();
       if (hooks.isByokActive() && hooks.getByokKey()) {
         plan = await fetchDirectByokStoryboard({
           apiKey: hooks.getByokKey(),
+          openrouterKey: activeOrKey,
           mode: validated.mode,
           visualMode,
           topic: validated.topic,
@@ -1866,13 +2058,17 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         });
       } else {
         const token = await user.getIdToken();
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        };
+        if (activeOrKey) {
+          headers['x-user-openrouter-key'] = activeOrKey;
+        }
         const res = await fetch('/api/automation-plan', {
           method: 'POST',
           signal,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
+          headers,
           body: JSON.stringify({
             mode: validated.mode,
             visualMode,
@@ -1881,18 +2077,41 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
             targetLang,
             sceneCount,
             speakingStyle: activeStyleLabel,
+            userOpenrouterKey: activeOrKey || undefined,
           }),
         });
-        const data = (await res.json()) as { ok?: boolean; error?: string; plan?: typeof plan };
-        if (!res.ok || !data.plan) {
-          throw new Error(data.error || `Storyboard generation failed (${res.status}).`);
+        const rawText = await res.text();
+        let data: { ok?: boolean; error?: string; plan?: typeof plan } = {};
+        try {
+          data = JSON.parse(rawText) as { ok?: boolean; error?: string; plan?: typeof plan };
+        } catch {
+          data = { error: `Storyboard server returned invalid response (HTTP ${res.status}).` };
         }
-        plan = data.plan;
-        await refreshQuota();
+        if (!res.ok || !data.plan) {
+          if (activeOrKey && !signal.aborted) {
+            plan = await fetchDirectByokStoryboard({
+              apiKey: '',
+              openrouterKey: activeOrKey,
+              mode: validated.mode,
+              visualMode,
+              topic: validated.topic,
+              scriptText: validated.scriptText,
+              targetLang,
+              sceneCount,
+              styleHint: activeStyleLabel,
+            });
+          } else {
+            throw new Error(data.error || `Storyboard generation failed (${res.status}).`);
+          }
+        } else {
+          plan = data.plan;
+          await refreshQuota();
+        }
       }
     } catch (err) {
       setStepState('plan', 'error', 'Stopped');
-      throw err;
+      const rawMsg = err instanceof Error ? err.message : 'Storyboard creation failed.';
+      throw new Error(rawMsg.startsWith('Step ') ? rawMsg : `Step 1 (Storyboard & Script): ${rawMsg}`);
     }
 
     if (signal.aborted) {
@@ -2077,7 +2296,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       setStepState('voice', 'done', `${validScenes.length} scenes synced`);
     } catch (err) {
       setStepState('voice', 'error', 'Stopped');
-      throw err;
+      const rawMsg = err instanceof Error ? err.message : 'Voiceover synthesis failed.';
+      throw new Error(rawMsg.startsWith('Step ') ? rawMsg : `Step 3 (Voiceover): ${rawMsg}`);
     }
 
     if (signal.aborted) {
@@ -2089,45 +2309,60 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     if (renderProgress) renderProgress.value = 50;
     announceMilestone('Step 4 of 5: Mastering broadcast EQ, sound effects & auto-ducked background music…');
 
-    const sceneAudios = validScenes.map((scItem, i) => {
-      const chosenCand = scItem.candidates[scItem.selectedCandidateIdx];
-      const extraImgCands = scItem.candidates.filter((c) => c.type === 'image' && c !== chosenCand);
-      return {
-        pcmBytes: perSceneAudio[i].pcmBytes,
-        sampleRate: perSceneAudio[i].sampleRate,
-        pauseAfterSec: i === validScenes.length - 1 ? 0.6 : 0.42,
-        sfxCue: scItem.sfxCue,
-        hasCallout: showLt && scItem.calloutText.trim().length > 0,
-        hasSecondaryCutaway: !isCartoonMode && extraImgCands.length > 0,
-        hasSpeakerSwitch:
-          visualMode === 'cartoon-dialogue' && i > 0 && validScenes[i - 1].speakerRole !== scItem.speakerRole,
-      };
-    });
+    let mixed: Awaited<ReturnType<typeof mixAutomationAudio>>;
+    try {
+      const sceneAudios = validScenes.map((scItem, i) => {
+        const chosenCand = scItem.candidates[scItem.selectedCandidateIdx];
+        const extraImgCands = scItem.candidates.filter((c) => c.type === 'image' && c !== chosenCand);
+        const audioItem = perSceneAudio[i] || { pcmBytes: createSilentPcm(24000, 1.0), sampleRate: 24000 };
+        return {
+          pcmBytes: audioItem.pcmBytes,
+          sampleRate: audioItem.sampleRate,
+          pauseAfterSec: i === validScenes.length - 1 ? 0.6 : 0.42,
+          sfxCue: scItem.sfxCue,
+          hasCallout: showLt && scItem.calloutText.trim().length > 0,
+          hasSecondaryCutaway: !isCartoonMode && extraImgCands.length > 0,
+          hasSpeakerSwitch:
+            visualMode === 'cartoon-dialogue' && i > 0 && validScenes[i - 1].speakerRole !== scItem.speakerRole,
+        };
+      });
 
-    const useCustomBuf =
-      moodVal === '__custom_upload__' || moodVal === '__stock_cc0__' ? customAudioBuffer : null;
-    const effectiveMood: MusicMood =
-      moodVal === '__custom_upload__' || moodVal === '__stock_cc0__'
-        ? useCustomBuf
-          ? 'documentary'
-          : 'none'
-        : (moodVal as MusicMood);
+      const useCustomBuf =
+        moodVal === '__custom_upload__' || moodVal === '__stock_cc0__' ? customAudioBuffer : null;
+      const effectiveMood: MusicMood =
+        moodVal === '__custom_upload__' || moodVal === '__stock_cc0__'
+          ? useCustomBuf
+            ? 'documentary'
+            : 'none'
+          : (moodVal as MusicMood);
 
-    const mixed = await mixAutomationAudio({
-      scenes: sceneAudios,
-      musicMood: effectiveMood,
-      musicVolume: musicVol,
-      sfxVolume: sfxVol,
-      speechSpeed,
-      outroPadSec: showOutro ? 2.2 : 1.0,
-      customMusicBuffer: useCustomBuf,
-    });
-    setStepState('mix', 'done', `${Math.round(mixed.totalDurationSec)}s Mix`);
+      mixed = await mixAutomationAudio({
+        scenes: sceneAudios,
+        musicMood: effectiveMood,
+        musicVolume: musicVol,
+        sfxVolume: sfxVol,
+        speechSpeed,
+        outroPadSec: showOutro ? 2.2 : 1.0,
+        customMusicBuffer: useCustomBuf,
+      });
+      setStepState('mix', 'done', `${Math.round(mixed.totalDurationSec)}s Mix`);
+    } catch (err) {
+      setStepState('mix', 'error', 'Stopped');
+      const rawMsg = err instanceof Error ? err.message : 'Audio mastering failed.';
+      throw new Error(rawMsg.startsWith('Step ') ? rawMsg : `Step 4 (Audio Mix): ${rawMsg}`);
+    }
 
     if (signal.aborted) {
       setStepState('render', 'error', 'Stopped');
       throw new Error('Video build cancelled.');
     }
+
+    const activeEffectiveMood: MusicMood =
+      moodVal === '__custom_upload__' || moodVal === '__stock_cc0__'
+        ? customAudioBuffer
+          ? 'documentary'
+          : 'none'
+        : (moodVal as MusicMood);
 
     let videoClipsUsed = 0;
     const renderScenesPayload: AutoRenderScene[] = validScenes.map((sc, idx) => {
@@ -2202,7 +2437,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       });
     } catch (err) {
       setStepState('render', 'error', 'Stopped');
-      throw err;
+      const rawMsg = err instanceof Error ? err.message : 'MP4 rendering failed.';
+      throw new Error(rawMsg.startsWith('Step ') ? rawMsg : `Step 5 (MP4 Render): ${rawMsg}`);
     }
 
     setStepState('render', 'done', `${rendered.ext.toUpperCase()} Ready`);
@@ -2275,7 +2511,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         creditsLines.push(
           `Music: "${selectedStockAudio.title}" by ${selectedStockAudio.author} (${selectedStockAudio.license}) - ${selectedStockAudio.sourceUrl}`
         );
-      } else if (effectiveMood !== 'none') {
+      } else if (activeEffectiveMood !== 'none') {
         creditsLines.push('Music & SFX: Original royalty-free procedural soundtrack generated in Voice Studio');
       }
       ytDescTextarea.value = [
@@ -2298,7 +2534,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         ? `CC0 background track ("${selectedStockAudio.title}")`
         : moodVal === '__custom_upload__' && customAudioBuffer
           ? 'Custom uploaded background track'
-          : effectiveMood === 'none'
+          : activeEffectiveMood === 'none'
             ? 'Original voice + procedural SFX (0% Content ID risk)'
             : 'Original voice + procedural soundtrack & SFX (0% Content ID risk)';
       const modeSummary =
@@ -2351,8 +2587,10 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       await runStoryboardAndStockPipeline(signal, true);
       await renderScenesToVideoPipeline(signal);
     } catch (err) {
-      if (renderErr) renderErr.textContent = err instanceof Error ? err.message : 'Automated build failed.';
-      announceMilestone('Build stopped. Check the error notice below.');
+      const errMsg = err instanceof Error ? err.message : 'Automated build failed.';
+      if (renderErr) renderErr.textContent = errMsg;
+      if (planErr && stepEls.plan?.dataset.state === 'error') planErr.textContent = errMsg;
+      announceMilestone(`Build stopped — ${errMsg}`);
       if (!signal.aborted && chimeEnabledChk?.checked) {
         playCompletionChime('error');
       }
@@ -2509,7 +2747,9 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     try {
       await renderScenesToVideoPipeline(signal);
     } catch (err) {
-      if (renderErr) renderErr.textContent = err instanceof Error ? err.message : 'Video rendering failed.';
+      const errMsg = err instanceof Error ? err.message : 'Video rendering failed.';
+      if (renderErr) renderErr.textContent = errMsg;
+      announceMilestone(`Build stopped — ${errMsg}`);
       if (!signal.aborted && chimeEnabledChk?.checked) {
         playCompletionChime('error');
       }

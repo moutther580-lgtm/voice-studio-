@@ -51,6 +51,7 @@ export interface WorkerEnv {
   PIXABAY_API_KEY?: string;
   PEXELS_API_KEY?: string;
   FREESOUND_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
   VERCEL_API_TOKEN?: string;
   VERCEL_PROJECT_ID?: string;
   VERCEL_TEAM_ID?: string;
@@ -375,11 +376,17 @@ function maskStockKey(raw?: string): string {
 
 function resolveEnvStockKey(
   env: WorkerEnv,
-  field: 'PIXABAY_API_KEY' | 'PEXELS_API_KEY' | 'FREESOUND_API_KEY'
+  field: 'PIXABAY_API_KEY' | 'PEXELS_API_KEY' | 'FREESOUND_API_KEY' | 'OPENROUTER_API_KEY'
 ): string {
   const fromProc =
     typeof process !== 'undefined' && process.env ? process.env[field] || '' : '';
   return cleanStockKey(env[field] || fromProc);
+}
+
+function cleanOpenrouterKey(raw?: string): string {
+  const k = cleanStockKey(raw);
+  if (!k || k.length < 16) return '';
+  return k;
 }
 
 function maskSecretKey(raw: string): string {
@@ -427,6 +434,7 @@ async function loadEffectiveRuntime(env: WorkerEnv, forceRefresh = false): Promi
     pixabayApiKey: '',
     pexelsApiKey: '',
     freesoundApiKey: '',
+    openrouterApiKey: '',
     updatedBy: '',
   };
 
@@ -458,6 +466,7 @@ async function loadEffectiveRuntime(env: WorkerEnv, forceRefresh = false): Promi
         pixabayApiKey: cleanStockKey(loaded.pixabayApiKey),
         pexelsApiKey: cleanStockKey(loaded.pexelsApiKey),
         freesoundApiKey: cleanStockKey(loaded.freesoundApiKey),
+        openrouterApiKey: cleanOpenrouterKey(loaded.openrouterApiKey),
       };
       cachedRuntimeConfig = runtime;
       cachedRuntimeFetchedAt = Date.now();
@@ -756,7 +765,106 @@ function buildQuotaResponse(wallet: WalletSnapshot, globalRemaining?: number) {
   };
 }
 
-const TEXT_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'] as const;
+const TEXT_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+] as const;
+
+const OPENROUTER_MODELS = [
+  'google/gemini-2.5-flash',
+  'openai/gpt-4o-mini',
+  'meta-llama/llama-3.3-70b-instruct:free',
+  'qwen/qwen-2.5-72b-instruct',
+  'openrouter/free',
+] as const;
+
+function shouldFallbackStatus(status: number): boolean {
+  return status === 404 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+function stripJsonCodeFences(raw: string): string {
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (fenced) return fenced[1].trim();
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
+async function callOpenRouterCompletion(opts: {
+  openrouterKey: string;
+  systemInstruction: string;
+  prompt: string;
+  expectJson?: boolean;
+}): Promise<{ ok: true; text: string; usedModel: string } | { ok: false; status: number; message: string }> {
+  const cleanKey = cleanOpenrouterKey(opts.openrouterKey);
+  if (!cleanKey) {
+    return { ok: false, status: 503, message: 'OpenRouter API key is not configured.' };
+  }
+
+  let lastStatus = 502;
+  let lastMsg = 'OpenRouter models are currently busy.';
+  for (const orModel of OPENROUTER_MODELS) {
+    try {
+      const payload: Record<string, unknown> = {
+        model: orModel,
+        messages: [
+          { role: 'system', content: opts.systemInstruction },
+          { role: 'user', content: opts.prompt },
+        ],
+        temperature: opts.expectJson ? 0.45 : 0.7,
+      };
+      if (opts.expectJson) {
+        payload.response_format = { type: 'json_object' };
+      }
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cleanKey}`,
+          'HTTP-Referer': 'https://voice-studio-three.vercel.app',
+          'X-Title': 'Voice Studio',
+        },
+        body: JSON.stringify(payload),
+      });
+      lastStatus = res.status;
+      const raw = await res.text();
+      if (res.ok) {
+        try {
+          const parsed = JSON.parse(raw) as {
+            choices?: Array<{ message?: { content?: string } }>;
+          };
+          const content = (parsed.choices?.[0]?.message?.content || '').trim();
+          if (content) {
+            return { ok: true, text: content, usedModel: `openrouter:${orModel}` };
+          }
+          lastMsg = 'OpenRouter returned an empty response.';
+        } catch {
+          lastMsg = 'Could not parse OpenRouter response.';
+        }
+        continue;
+      }
+      try {
+        const parsedErr = JSON.parse(raw) as { error?: { message?: string } };
+        if (parsedErr.error?.message) lastMsg = parsedErr.error.message.slice(0, 200);
+      } catch {
+        // Ignore
+      }
+      if (!shouldFallbackStatus(res.status) && res.status !== 400) {
+        return { ok: false, status: res.status === 401 || res.status === 403 ? 400 : 502, message: lastMsg };
+      }
+    } catch {
+      lastStatus = 502;
+      lastMsg = 'Could not reach OpenRouter servers.';
+    }
+  }
+  return { ok: false, status: lastStatus === 429 ? 429 : 502, message: lastMsg };
+}
 
 async function synthesizeTtsWithFallback(
   apiKey: string,
@@ -786,30 +894,30 @@ async function synthesizeTtsWithFallback(
         body: JSON.stringify(buildGeminiBody(candidateModel, voice, style, text)),
       });
     } catch {
-      return {
-        ok: false,
-        status: 502,
-        code: 'UPSTREAM_NETWORK',
-        message: 'Could not reach Google speech servers. Please try again.',
-      };
+      geminiRes = null;
+      geminiText = '';
+      continue;
     }
 
     geminiText = await geminiRes.text();
-    if (geminiRes.ok || geminiRes.status !== 404) {
+    if (geminiRes.ok) {
+      break;
+    }
+    if (!shouldFallbackStatus(geminiRes.status)) {
       break;
     }
   }
 
   if (!geminiRes || !geminiRes.ok) {
     const upstreamStatus = geminiRes?.status || 502;
-    let upstreamMsg = 'Speech generation failed upstream.';
-    if (upstreamStatus < 500) {
-      try {
-        const parsed = JSON.parse(geminiText) as { error?: { message?: string } };
-        if (parsed.error?.message) upstreamMsg = parsed.error.message.slice(0, 200);
-      } catch {
-        // Ignore
-      }
+    let upstreamMsg = geminiRes
+      ? 'All speech models are experiencing temporary high demand. Please retry in a few seconds.'
+      : 'Could not reach Google speech servers. Please try again.';
+    try {
+      const parsed = JSON.parse(geminiText) as { error?: { message?: string } };
+      if (parsed.error?.message) upstreamMsg = parsed.error.message.slice(0, 220);
+    } catch {
+      // Ignore
     }
     const statusOut =
       upstreamStatus === 429
@@ -849,126 +957,176 @@ async function synthesizeTtsWithFallback(
 async function generateStudioText(
   apiKey: string,
   systemInstruction: string,
-  prompt: string
+  prompt: string,
+  openrouterKey?: string
 ): Promise<{ ok: true; text: string; usedModel: string } | { ok: false; status: number; message: string }> {
   let res: Response | null = null;
   let raw = '';
   let usedModel = TEXT_MODELS[0] as string;
+  let lastUpstreamMsg = '';
 
-  for (const model of TEXT_MODELS) {
-    usedModel = model;
-    try {
-      res = await fetch(`${GEMINI_API}/${model}:generateContent`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'User-Agent': 'aistudio-build',
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        }),
-      });
-    } catch {
-      return { ok: false, status: 502, message: 'Could not reach Google Gemini servers.' };
-    }
-    raw = await res.text();
-    if (res.ok || res.status !== 404) break;
-  }
-
-  if (!res || !res.ok) {
-    const statusCode = res?.status || 502;
-    let msg = `AI script generation failed (${statusCode}).`;
-    if (statusCode < 500) {
+  if (apiKey) {
+    for (const model of TEXT_MODELS) {
+      usedModel = model;
+      try {
+        res = await fetch(`${GEMINI_API}/${model}:generateContent`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+            'User-Agent': 'aistudio-build',
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          }),
+        });
+      } catch {
+        res = null;
+        lastUpstreamMsg = 'Could not reach Google Gemini servers.';
+        continue;
+      }
+      raw = await res.text();
+      if (res.ok) {
+        try {
+          const parsed = JSON.parse(raw) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const text = (parsed.candidates?.[0]?.content?.parts || [])
+            .map((p) => p.text || '')
+            .join('')
+            .trim();
+          if (text) return { ok: true, text, usedModel };
+        } catch {
+          // Try next fallback model if parse fails
+        }
+        continue;
+      }
       try {
         const parsed = JSON.parse(raw) as { error?: { message?: string } };
-        if (parsed.error?.message) msg = parsed.error.message.slice(0, 200);
+        if (parsed.error?.message) lastUpstreamMsg = parsed.error.message.slice(0, 200);
       } catch {
         // Ignore
       }
+      if (!shouldFallbackStatus(res.status)) break;
     }
-    return { ok: false, status: statusCode === 429 ? 429 : 502, message: msg };
   }
 
-  try {
-    const parsed = JSON.parse(raw) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const text = (parsed.candidates?.[0]?.content?.parts || [])
-      .map((p) => p.text || '')
-      .join('')
-      .trim();
-    if (!text) return { ok: false, status: 502, message: 'AI model returned an empty response.' };
-    return { ok: true, text, usedModel };
-  } catch {
-    return { ok: false, status: 502, message: 'Could not parse AI script response.' };
+  // Fallback automatically to OpenRouter if configured (handles Gemini 503 high demand / 429)
+  const cleanOrKey = cleanOpenrouterKey(openrouterKey);
+  if (cleanOrKey) {
+    const orOut = await callOpenRouterCompletion({
+      openrouterKey: cleanOrKey,
+      systemInstruction,
+      prompt,
+      expectJson: false,
+    });
+    if (orOut.ok) {
+      return { ok: true, text: orOut.text, usedModel: orOut.usedModel };
+    }
+    if (!lastUpstreamMsg) lastUpstreamMsg = orOut.message;
   }
+
+  const statusCode = res?.status || 502;
+  const fallbackMsg = lastUpstreamMsg || `AI script generation failed (${statusCode}).`;
+  return { ok: false, status: statusCode === 429 ? 429 : 502, message: fallbackMsg };
 }
 
 async function generateStudioStructured(
   apiKey: string,
   systemInstruction: string,
   parts: Array<Record<string, unknown>>,
-  responseSchema: Record<string, unknown>
+  responseSchema: Record<string, unknown>,
+  openrouterKey?: string
 ): Promise<{ ok: true; json: Record<string, unknown>; usedModel: string } | { ok: false; status: number; message: string }> {
   let res: Response | null = null;
   let raw = '';
   let usedModel = TEXT_MODELS[0] as string;
+  let lastUpstreamMsg = '';
 
-  for (const model of TEXT_MODELS) {
-    usedModel = model;
-    try {
-      res = await fetch(`${GEMINI_API}/${model}:generateContent`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'User-Agent': 'aistudio-build',
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ role: 'user', parts }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            responseSchema,
+  if (apiKey) {
+    for (const model of TEXT_MODELS) {
+      usedModel = model;
+      try {
+        res = await fetch(`${GEMINI_API}/${model}:generateContent`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+            'User-Agent': 'aistudio-build',
           },
-        }),
-      });
-    } catch {
-      return { ok: false, status: 502, message: 'Could not reach Google Gemini servers.' };
-    }
-    raw = await res.text();
-    if (res.ok || res.status !== 404) break;
-  }
-
-  if (!res || !res.ok) {
-    const statusCode = res?.status || 502;
-    let msg = `AI document analysis failed (${statusCode}).`;
-    if (statusCode < 500) {
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          }),
+        });
+      } catch {
+        res = null;
+        lastUpstreamMsg = 'Could not reach Google Gemini servers.';
+        continue;
+      }
+      raw = await res.text();
+      if (res.ok) {
+        try {
+          const parsed = JSON.parse(raw) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const jsonText = (parsed.candidates?.[0]?.content?.parts || [])
+            .map((p) => p.text || '')
+            .join('')
+            .trim();
+          if (jsonText) {
+            return { ok: true, json: JSON.parse(stripJsonCodeFences(jsonText)) as Record<string, unknown>, usedModel };
+          }
+        } catch {
+          // Try next fallback model if parse fails
+        }
+        continue;
+      }
       try {
         const parsed = JSON.parse(raw) as { error?: { message?: string } };
-        if (parsed.error?.message) msg = parsed.error.message.slice(0, 200);
+        if (parsed.error?.message) lastUpstreamMsg = parsed.error.message.slice(0, 200);
       } catch {
         // Ignore
       }
+      if (!shouldFallbackStatus(res.status)) break;
     }
-    return { ok: false, status: statusCode === 429 ? 429 : 502, message: msg };
   }
 
-  try {
-    const parsed = JSON.parse(raw) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const jsonText = (parsed.candidates?.[0]?.content?.parts || [])
-      .map((p) => p.text || '')
-      .join('')
-      .trim();
-    if (!jsonText) return { ok: false, status: 502, message: 'AI agent returned an empty plan.' };
-    return { ok: true, json: JSON.parse(jsonText) as Record<string, unknown>, usedModel };
-  } catch {
-    return { ok: false, status: 502, message: 'Could not parse AI document agent JSON.' };
+  // Fallback to OpenRouter for text-based structured requests (storyboards, PDF bookmark plan)
+  const cleanOrKey = cleanOpenrouterKey(openrouterKey);
+  const textOnlyPrompt = parts
+    .map((p) => (typeof p.text === 'string' ? p.text : ''))
+    .filter(Boolean)
+    .join('\n\n');
+  const hasBinaryPart = parts.some((p) => Boolean(p.inlineData));
+  if (cleanOrKey && textOnlyPrompt && !hasBinaryPart) {
+    const schemaHint = JSON.stringify(responseSchema);
+    const orOut = await callOpenRouterCompletion({
+      openrouterKey: cleanOrKey,
+      systemInstruction: `${systemInstruction}\n\nRespond ONLY with valid raw JSON matching this schema (no markdown code fences, no extra prose): ${schemaHint}`,
+      prompt: textOnlyPrompt,
+      expectJson: true,
+    });
+    if (orOut.ok) {
+      try {
+        const parsedJson = JSON.parse(stripJsonCodeFences(orOut.text)) as Record<string, unknown>;
+        return { ok: true, json: parsedJson, usedModel: orOut.usedModel };
+      } catch {
+        lastUpstreamMsg = 'OpenRouter returned invalid JSON structure.';
+      }
+    } else if (!lastUpstreamMsg) {
+      lastUpstreamMsg = orOut.message;
+    }
   }
+
+  const statusCode = res?.status || 502;
+  const fallbackMsg = lastUpstreamMsg || `AI document/storyboard generation failed (${statusCode}).`;
+  return { ok: false, status: statusCode === 429 ? 429 : 502, message: fallbackMsg };
 }
 
 export async function handleApiRequest(request: Request, env: WorkerEnv): Promise<Response> {
@@ -1101,6 +1259,9 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         keySource: fresh.keySource,
         adminKeyMasked: maskSecretKey(fresh.runtime.geminiApiKey),
         envKeyMasked: maskSecretKey(fresh.envApiKey),
+        openrouterKeyMasked: maskSecretKey(
+          cleanOpenrouterKey(fresh.runtime.openrouterApiKey) || resolveEnvStockKey(env, 'OPENROUTER_API_KEY')
+        ),
         pixabayKeyMasked: maskStockKey(cleanStockKey(fresh.runtime.pixabayApiKey) || resolveEnvStockKey(env, 'PIXABAY_API_KEY')),
         pexelsKeyMasked: maskStockKey(cleanStockKey(fresh.runtime.pexelsApiKey) || resolveEnvStockKey(env, 'PEXELS_API_KEY')),
         freesoundKeyMasked: maskStockKey(cleanStockKey(fresh.runtime.freesoundApiKey) || resolveEnvStockKey(env, 'FREESOUND_API_KEY')),
@@ -1125,7 +1286,9 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       const parsedBody = await readJsonBody<{
         action?: unknown;
         geminiApiKey?: unknown;
+        openrouterApiKey?: unknown;
         clearApiKey?: unknown;
+        clearOpenrouterKey?: unknown;
         dailyFreeCharLimit?: unknown;
         globalDailyFreeChars?: unknown;
         maintenanceMode?: unknown;
@@ -1155,6 +1318,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         deployHookUrl: string;
         persistConnection: boolean;
         keyToPush: string;
+        openrouterApiKey?: string;
         dailyFreeCharLimit: number;
         globalDailyFreeChars: number;
         dailyFreeAutoVideos?: number;
@@ -1205,6 +1369,9 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         ];
         if (opts.keyToPush) {
           varsToPush.push({ key: 'GEMINI_API_KEY', value: opts.keyToPush, type: 'encrypted' });
+        }
+        if (opts.openrouterApiKey) {
+          varsToPush.push({ key: 'OPENROUTER_API_KEY', value: opts.openrouterApiKey, type: 'encrypted' });
         }
         if (typeof opts.dailyFreeAutoVideos === 'number') {
           varsToPush.push({ key: 'DAILY_FREE_AUTO_VIDEOS', value: String(opts.dailyFreeAutoVideos), type: 'plain' });
@@ -1352,6 +1519,43 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         }
       }
 
+      if (action === 'test_openrouter_key') {
+        const current = await loadEffectiveRuntime(env, true);
+        const testOrKey =
+          cleanOpenrouterKey(strField(body.openrouterApiKey)) ||
+          cleanOpenrouterKey(current.runtime.openrouterApiKey) ||
+          resolveEnvStockKey(env, 'OPENROUTER_API_KEY');
+        if (!testOrKey) {
+          return json({ ok: false, error: 'No OpenRouter API key entered or active to test.' }, 400);
+        }
+        const started = Date.now();
+        try {
+          const checkRes = await fetch('https://openrouter.ai/api/v1/auth/key', {
+            headers: { Authorization: `Bearer ${testOrKey}` },
+          });
+          const latencyMs = Date.now() - started;
+          const rawCheck = await checkRes.text();
+          if (checkRes.ok) {
+            return json({
+              ok: true,
+              latencyMs,
+              maskedKey: maskSecretKey(testOrKey),
+              message: `OpenRouter API key verified (${checkRes.status} OK in ${latencyMs} ms).`,
+            });
+          }
+          let errMsg = `OpenRouter rejected key (${checkRes.status}).`;
+          try {
+            const parsed = JSON.parse(rawCheck) as { error?: { message?: string } };
+            if (parsed.error?.message) errMsg = parsed.error.message.slice(0, 200);
+          } catch {
+            // Ignore
+          }
+          return json({ ok: false, status: checkRes.status, error: errMsg }, 400);
+        } catch {
+          return json({ ok: false, error: 'Could not reach OpenRouter API.' }, 502);
+        }
+      }
+
       if (action === 'test_stock_keys') {
         const current = await loadEffectiveRuntime(env, true);
         const pixabayApiKey =
@@ -1385,6 +1589,10 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const teamId = strField(body.vercelTeamId).trim() || String(env.VERCEL_TEAM_ID || '').trim();
         const deployHookUrl = strField(body.deployHookUrl).trim() || String(env.VERCEL_DEPLOY_HOOK_URL || '').trim();
         const keyToPush = cleanApiKeyCandidate(strField(body.geminiApiKey)) || current.effectiveApiKey;
+        const openrouterToPush =
+          cleanOpenrouterKey(strField(body.openrouterApiKey)) ||
+          cleanOpenrouterKey(current.runtime.openrouterApiKey) ||
+          resolveEnvStockKey(env, 'OPENROUTER_API_KEY');
         const pixabayToPush =
           cleanStockKey(strField(body.pixabayApiKey)) ||
           cleanStockKey(current.runtime.pixabayApiKey) ||
@@ -1415,7 +1623,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
             400
           );
         }
-        if (!keyToPush && !pixabayToPush && !pexelsToPush && !freesoundToPush) {
+        if (!keyToPush && !openrouterToPush && !pixabayToPush && !pexelsToPush && !freesoundToPush) {
           return json({ error: 'Enter at least one API key before pushing to Vercel.' }, 400);
         }
 
@@ -1426,6 +1634,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           deployHookUrl,
           persistConnection: body.persistVercelConnection !== false && Boolean(suppliedToken && suppliedProject),
           keyToPush,
+          openrouterApiKey: openrouterToPush,
           dailyFreeCharLimit,
           globalDailyFreeChars,
           dailyFreeAutoVideos: current.runtime.dailyFreeAutoVideos,
@@ -1442,6 +1651,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const updatedLive: ServerRuntimeConfig = {
           ...current.runtime,
           geminiApiKey: keyToPush,
+          openrouterApiKey: openrouterToPush,
           pixabayApiKey: pixabayToPush,
           pexelsApiKey: pexelsToPush,
           freesoundApiKey: freesoundToPush,
@@ -1467,6 +1677,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           redeployTriggered: pushed.redeployTriggered,
           vercelEnvConfigured: Boolean(env.VERCEL_API_TOKEN && env.VERCEL_PROJECT_ID) || pushed.connectionSavedToVercel,
           maskedKey: maskSecretKey(keyToPush),
+          openrouterKeyMasked: maskSecretKey(openrouterToPush),
           pixabayKeyMasked: maskStockKey(pixabayToPush),
           pexelsKeyMasked: maskStockKey(pexelsToPush),
           freesoundKeyMasked: maskStockKey(freesoundToPush),
@@ -1487,6 +1698,18 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
             return json({ error: 'API key looks invalid or incomplete (must be a valid Gemini key).' }, 400);
           }
           if (cleaned) nextKey = cleaned;
+        }
+
+        let nextOpenrouter = cleanOpenrouterKey(current.runtime.openrouterApiKey);
+        if (body.clearOpenrouterKey === true) {
+          nextOpenrouter = '';
+        } else if (typeof body.openrouterApiKey === 'string' && body.openrouterApiKey !== '__KEEP__') {
+          const trimmedOr = body.openrouterApiKey.trim();
+          const cleanedOr = cleanOpenrouterKey(trimmedOr);
+          if (trimmedOr.length > 0 && !cleanedOr) {
+            return json({ error: 'OpenRouter API key looks incomplete.' }, 400);
+          }
+          if (cleanedOr) nextOpenrouter = cleanedOr;
         }
 
         const nextPixabay =
@@ -1514,6 +1737,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const nextConfig: ServerRuntimeConfig = {
           id: 'runtime',
           geminiApiKey: nextKey,
+          openrouterApiKey: nextOpenrouter,
           dailyFreeCharLimit: Math.max(
             0,
             Math.min(1_000_000, Number(body.dailyFreeCharLimit ?? current.runtime.dailyFreeCharLimit) || 3000)
@@ -1577,6 +1801,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const vTeam = strField(body.vercelTeamId).trim() || String(env.VERCEL_TEAM_ID || '').trim();
         const vHook = strField(body.deployHookUrl).trim() || String(env.VERCEL_DEPLOY_HOOK_URL || '').trim();
         const keyToPushToVercel = nextConfig.geminiApiKey || resolveEnvGeminiKey(env);
+        const openrouterToPush = nextConfig.openrouterApiKey || resolveEnvStockKey(env, 'OPENROUTER_API_KEY');
         const pixabayToPush = nextConfig.pixabayApiKey || resolveEnvStockKey(env, 'PIXABAY_API_KEY');
         const pexelsToPush = nextConfig.pexelsApiKey || resolveEnvStockKey(env, 'PEXELS_API_KEY');
         const freesoundToPush = nextConfig.freesoundApiKey || resolveEnvStockKey(env, 'FREESOUND_API_KEY');
@@ -1586,7 +1811,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           !body.clearApiKey &&
           vToken &&
           vProject &&
-          (keyToPushToVercel || pixabayToPush || pexelsToPush || freesoundToPush)
+          (keyToPushToVercel || openrouterToPush || pixabayToPush || pexelsToPush || freesoundToPush)
         ) {
           const pushRes = await executeVercelPush({
             token: vToken,
@@ -1595,6 +1820,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
             deployHookUrl: vHook,
             persistConnection: body.persistVercelConnection !== false && Boolean(suppliedToken && suppliedProject),
             keyToPush: keyToPushToVercel,
+            openrouterApiKey: openrouterToPush,
             dailyFreeCharLimit: nextConfig.dailyFreeCharLimit,
             globalDailyFreeChars: nextConfig.globalDailyFreeChars,
             dailyFreeAutoVideos: nextConfig.dailyFreeAutoVideos,
@@ -1625,6 +1851,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           keySource: after.keySource,
           adminKeyMasked: maskSecretKey(nextConfig.geminiApiKey),
           envKeyMasked: maskSecretKey(after.envApiKey),
+          openrouterKeyMasked: maskSecretKey(openrouterToPush),
           pixabayKeyMasked: maskStockKey(pixabayToPush),
           pexelsKeyMasked: maskStockKey(pexelsToPush),
           freesoundKeyMasked: maskStockKey(freesoundToPush),
@@ -1819,6 +2046,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       responseSchema?: unknown;
       userApiKey?: unknown;
       byokKey?: unknown;
+      userOpenrouterKey?: unknown;
     }>(request, 4_600_000);
     if (!parsedBody.ok) return parsedBody.response;
     const body = parsedBody.data;
@@ -1829,13 +2057,19 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       strField(body.userApiKey) ||
       strField(body.byokKey)
     );
+    const userOpenrouterKey = cleanOpenrouterKey(
+      request.headers.get('x-user-openrouter-key') || strField(body.userOpenrouterKey)
+    );
+    const serverOrKey =
+      cleanOpenrouterKey(eff.runtime.openrouterApiKey) || resolveEnvStockKey(env, 'OPENROUTER_API_KEY');
+    const effectiveOrKey = userOpenrouterKey || serverOrKey;
 
     const activeStudioKey = userSuppliedKey || apiKey;
-    if (!activeStudioKey) {
+    if (!activeStudioKey && !effectiveOrKey) {
       return json(
         {
           error:
-            'AI script generator is not configured on this server. Add GEMINI_API_KEY in hosting environment variables.',
+            'AI script generator is not configured on this server. Add GEMINI_API_KEY or OPENROUTER_API_KEY in hosting environment variables or paste your own free key.',
           code: 'BACKEND_KEY_MISSING',
         },
         503
@@ -1846,7 +2080,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       const sys = strField(body.systemInstruction).trim();
       const pr = strField(body.prompt).trim();
       if (!pr) return json({ error: 'Prompt cannot be empty.' }, 400);
-      const out = await generateStudioText(activeStudioKey, sys, pr);
+      const out = await generateStudioText(activeStudioKey, sys, pr, effectiveOrKey);
       if (!out.ok) return json({ error: out.message }, out.status);
       return json({ ok: true, script: out.text, text: out.text, usedModel: out.usedModel });
     }
@@ -1859,12 +2093,12 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           ? (body.responseSchema as Record<string, unknown>)
           : {};
       if (!parts.length) return json({ error: 'Parts cannot be empty.' }, 400);
-      const out = await generateStudioStructured(activeStudioKey, sys, parts, schema);
+      const out = await generateStudioStructured(activeStudioKey, sys, parts, schema, effectiveOrKey);
       if (!out.ok) return json({ error: out.message }, out.status);
       return json({ ok: true, json: out.json, usedModel: out.usedModel });
     }
 
-    if (userSuppliedKey) {
+    if (userSuppliedKey || userOpenrouterKey) {
       if (action === 'podcast') {
         const topic = strField(body.topic).trim().slice(0, 6000);
         if (topic.length < 3) return json({ error: 'Enter a topic.' }, 400);
@@ -1874,7 +2108,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const prompt = isMedium
           ? `Write a conversational 8 to 10 turn podcast discussion between Host and Guest about:\n\n${topic}`
           : `Write a crisp 5 to 6 turn podcast discussion between Host and Guest about:\n\n${topic}`;
-        const out = await generateStudioText(userSuppliedKey, sys, prompt);
+        const out = await generateStudioText(userSuppliedKey || apiKey, sys, prompt, effectiveOrKey);
         if (!out.ok) return json({ error: out.message }, out.status);
         return json({ ok: true, script: out.text, mode: 'dialogue', usedModel: out.usedModel, unlimited: true });
       }
@@ -1885,7 +2119,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const sys =
           'You translate and adapt scripts for natural human speech synthesis. Preserve any speaker labels like "Host:", "Guest:", "A:", or "B:" verbatim at the start of lines if present. Return ONLY the translated spoken text—no notes, no markdown headings or bullet asterisks.';
         const prompt = `Translate and naturally adapt the following text into ${targetLang} so it reads smoothly aloud:\n\n${text}`;
-        const out = await generateStudioText(userSuppliedKey, sys, prompt);
+        const out = await generateStudioText(userSuppliedKey || apiKey, sys, prompt, effectiveOrKey);
         if (!out.ok) return json({ error: out.message }, out.status);
         return json({ ok: true, script: out.text, usedModel: out.usedModel, unlimited: true });
       }
@@ -1907,7 +2141,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           },
           required: ['startPage', 'endPage', 'sectionTitle', 'reason'],
         };
-        const out = await generateStudioStructured(userSuppliedKey, sys, [{ text: prompt }], schema);
+        const out = await generateStudioStructured(userSuppliedKey || apiKey, sys, [{ text: prompt }], schema, effectiveOrKey);
         if (!out.ok) return json({ error: out.message }, out.status);
         return json({ ok: true, plan: out.json, usedModel: out.usedModel, unlimited: true });
       }
@@ -1928,11 +2162,11 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         };
         const sys = `${modeInstructions[outputMode] || modeInstructions.narrated} Never use markdown formatting (*, #, backticks) or stage directions. Return ONLY the clean spoken script.`;
         const prompt = `User instruction: ${userPrompt}\n\nDocument Excerpt:\n${rawExcerpt}`;
-        const out = await generateStudioText(userSuppliedKey, sys, prompt);
+        const out = await generateStudioText(userSuppliedKey || apiKey, sys, prompt, effectiveOrKey);
         if (!out.ok) return json({ error: out.message }, out.status);
         return json({ ok: true, script: out.text, usedModel: out.usedModel, unlimited: true });
       }
-      if (action === 'pdf_multimodal') {
+      if (action === 'pdf_multimodal' && userSuppliedKey) {
         const userPrompt = strField(body.userPrompt).trim().slice(0, 500);
         const rawMode = strField(body.outputMode || 'narrated');
         const outputMode = ALLOWED_STUDIO_MODES.has(rawMode) ? rawMode : 'narrated';
@@ -1964,7 +2198,8 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           userSuppliedKey,
           'You convert scanned PDF documents into clean, accurate spoken audio scripts without markdown or visual page artifacts.',
           parts,
-          schema
+          schema,
+          effectiveOrKey
         );
         if (!out.ok) return json({ error: out.message }, out.status);
         return json({
@@ -2049,7 +2284,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           ? `Write a conversational 8 to 10 turn podcast discussion between Host and Guest about:\n\n${topic}`
           : `Write a crisp 5 to 6 turn podcast discussion between Host and Guest about:\n\n${topic}`;
 
-        const out = await generateStudioText(apiKey, sys, prompt);
+        const out = await generateStudioText(apiKey, sys, prompt, effectiveOrKey);
         if (!out.ok) {
           await refundQuotaAndCredits(reserved.reservation);
           return json({ error: out.message }, out.status);
@@ -2090,7 +2325,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         const sys =
           'You translate and adapt scripts for natural human speech synthesis. Preserve any speaker labels like "Host:", "Guest:", "A:", or "B:" verbatim at the start of lines if present. Return ONLY the translated spoken text—no notes, no markdown headings or bullet asterisks.';
         const prompt = `Translate and naturally adapt the following text into ${targetLang} so it reads smoothly aloud:\n\n${text}`;
-        const out = await generateStudioText(apiKey, sys, prompt);
+        const out = await generateStudioText(apiKey, sys, prompt, effectiveOrKey);
         if (!out.ok) {
           await refundQuotaAndCredits(reserved.reservation);
           return json({ error: out.message }, out.status);
@@ -2142,7 +2377,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
           },
           required: ['startPage', 'endPage', 'sectionTitle', 'reason'],
         };
-        const out = await generateStudioStructured(apiKey, sys, [{ text: prompt }], schema);
+        const out = await generateStudioStructured(apiKey, sys, [{ text: prompt }], schema, effectiveOrKey);
         if (!out.ok) {
           await refundQuotaAndCredits(reserved.reservation);
           return json({ error: out.message }, out.status);
@@ -2193,7 +2428,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         };
         const sys = `${modeInstructions[outputMode] || modeInstructions.narrated} Never use markdown formatting (*, #, backticks) or stage directions. Return ONLY the clean spoken script.`;
         const prompt = `User instruction: ${userPrompt}\n\nDocument Excerpt:\n${rawExcerpt}`;
-        const out = await generateStudioText(apiKey, sys, prompt);
+        const out = await generateStudioText(apiKey, sys, prompt, effectiveOrKey);
         if (!out.ok) {
           await refundQuotaAndCredits(reserved.reservation);
           return json({ error: out.message }, out.status);
@@ -2334,6 +2569,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       speakingStyle?: unknown;
       userApiKey?: unknown;
       byokKey?: unknown;
+      userOpenrouterKey?: unknown;
     }>(request, 65_536);
     if (!parsedBody.ok) return parsedBody.response;
     const body = parsedBody.data;
@@ -2343,6 +2579,12 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       strField(body.userApiKey) ||
       strField(body.byokKey)
     );
+    const userOpenrouterKey = cleanOpenrouterKey(
+      request.headers.get('x-user-openrouter-key') || strField(body.userOpenrouterKey)
+    );
+    const serverOrKey =
+      cleanOpenrouterKey(eff.runtime.openrouterApiKey) || resolveEnvStockKey(env, 'OPENROUTER_API_KEY');
+    const effectiveOpenrouterKey = userOpenrouterKey || serverOrKey;
 
     const mode = strField(body.mode) === 'script' ? 'script' : 'topic';
     const rawVisualMode = strField(body.visualMode);
@@ -2367,18 +2609,19 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
     }
 
     const activePlanKey = userSuppliedKey || apiKey;
-    if (!activePlanKey) {
+    if (!activePlanKey && !effectiveOpenrouterKey) {
       return json(
         {
           error:
-            'Shared AI storyboard generator is not configured on this server yet. Add GEMINI_API_KEY in hosting environment variables.',
+            'Shared AI storyboard generator is not configured on this server yet. Add GEMINI_API_KEY or OPENROUTER_API_KEY in hosting environment variables or paste your own free key.',
           code: 'BACKEND_KEY_MISSING',
         },
         503
       );
     }
 
-    if (userSuppliedKey) {
+    let effectiveUid = '';
+    if (userSuppliedKey || userOpenrouterKey) {
       const ipRateOk = await checkRateLimit(kv, `autoplan:byok:${clientIp}`, 30, 60);
       if (!ipRateOk) {
         return json({ error: 'Too many storyboard requests. Please wait a moment.' }, 429);
@@ -2421,7 +2664,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       if (userOrErr.uid !== PRIMARY_ADMIN_UID && autoSnap.remainingVideos <= 0) {
         return json(
           {
-            error: `Daily free automated video limit (${autoSnap.limitVideos}/day) reached. Use your own free Gemini API key in Unlimited Mode or try again tomorrow.`,
+            error: `Daily free automated video limit (${autoSnap.limitVideos}/day) reached. Use your own free Gemini or OpenRouter API key in Unlimited Mode or try again tomorrow.`,
             code: 'AUTO_QUOTA_EXCEEDED',
             autoQuota: autoSnap,
           },
@@ -2432,9 +2675,8 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       if (!acquireUserConcurrencySlot(userOrErr.uid, 2)) {
         return json({ error: 'Please wait for your current storyboard request to complete.' }, 429);
       }
+      effectiveUid = userOrErr.uid;
     }
-
-    const effectiveUid = userSuppliedKey ? '' : (await verifyFirebaseUser(request) as { uid: string }).uid;
 
     try {
       const isCartoon = visualMode === 'cartoon-story' || visualMode === 'cartoon-dialogue';
@@ -2527,7 +2769,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         required: ['videoTitle', 'youtubeDescription', 'suggestedStyle', 'suggestedMusicMood', 'scenes'],
       };
 
-      const out = await generateStudioStructured(activePlanKey, sys, [{ text: prompt }], schema);
+      const out = await generateStudioStructured(activePlanKey, sys, [{ text: prompt }], schema, effectiveOpenrouterKey);
       if (!out.ok) {
         return json({ error: out.message }, out.status);
       }
@@ -2537,9 +2779,10 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         return json({ error: 'AI planner could not generate valid scenes. Try rephrasing your topic.' }, 502);
       }
 
-      const nextAutoQuota = userSuppliedKey
-        ? undefined
-        : await incrementAutoUsedVideos(effectiveUid, env, eff);
+      const nextAutoQuota =
+        userSuppliedKey || userOpenrouterKey || !effectiveUid
+          ? undefined
+          : await incrementAutoUsedVideos(effectiveUid, env, eff);
 
       return json({
         ok: true,
@@ -2577,7 +2820,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         },
         usedModel: out.usedModel,
         autoQuota: nextAutoQuota,
-        unlimited: Boolean(userSuppliedKey),
+        unlimited: Boolean(userSuppliedKey || userOpenrouterKey),
       });
     } finally {
       if (effectiveUid) {

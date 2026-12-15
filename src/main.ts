@@ -117,6 +117,7 @@ if (/^[a-zA-Z0-9_-]{6,128}$/.test(refParamInit)) {
 
 let byokEnabled = store.get<boolean>('vs.byokEnabled', false);
 let byokKey = store.get<string>('vs.byokKey', '');
+let openrouterKey = store.get<string>('vs.openrouterKey', '');
 
 function isByokActive(): boolean {
   return Boolean(byokEnabled && byokKey.trim().length > 0);
@@ -1300,10 +1301,49 @@ function bindPdfAndPodcastOutletControls() {
     };
   }
 
+  const podcastOrInp = byId<HTMLInputElement>('podcastOpenrouterKey');
+  const podcastOrVisBtn = byId<HTMLButtonElement>('podcastOpenrouterToggleVis');
+  const podcastOrClearBtn = byId<HTMLButtonElement>('podcastOpenrouterClear');
+  const podcastOrStatus = byId('podcastOpenrouterStatus');
+  if (podcastOrInp) {
+    podcastOrInp.value = openrouterKey;
+    podcastOrInp.addEventListener('input', () => {
+      openrouterKey = podcastOrInp.value.trim();
+      store.set('vs.openrouterKey', openrouterKey);
+      const mainOrInp = byId<HTMLInputElement>('openrouterKey');
+      if (mainOrInp && mainOrInp.value !== openrouterKey) mainOrInp.value = openrouterKey;
+      syncByokUi();
+      if (podcastOrStatus) {
+        podcastOrStatus.textContent = openrouterKey
+          ? 'OpenRouter backup key saved locally. Active automatically on Gemini high demand.'
+          : 'OpenRouter backup key cleared.';
+      }
+    });
+  }
+  if (podcastOrVisBtn && podcastOrInp) {
+    podcastOrVisBtn.onclick = () => {
+      const show = podcastOrInp.type === 'password';
+      podcastOrInp.type = show ? 'text' : 'password';
+      podcastOrVisBtn.setAttribute('aria-pressed', String(show));
+      podcastOrVisBtn.textContent = show ? 'Hide' : 'Show';
+    };
+  }
+  if (podcastOrClearBtn && podcastOrInp) {
+    podcastOrClearBtn.onclick = () => {
+      openrouterKey = '';
+      store.set('vs.openrouterKey', '');
+      podcastOrInp.value = '';
+      const mainOrInp = byId<HTMLInputElement>('openrouterKey');
+      if (mainOrInp) mainOrInp.value = '';
+      syncByokUi();
+      if (podcastOrStatus) podcastOrStatus.textContent = 'OpenRouter backup key removed from browser storage.';
+    };
+  }
+
   const genPodcastBtn = byId('genPodcastBtn');
   if (genPodcastBtn) {
     genPodcastBtn.onclick = async () => {
-      if (!isByokActive() && !requireSignedInUser()) return;
+      if (!isByokActive() && !openrouterKey.trim() && !requireSignedInUser()) return;
       const topicInput = byId<HTMLInputElement>('podcastTopic')?.value.trim() || '';
       const editorText = getEditorTextValue().trim();
       const topic = topicInput || editorText.slice(0, 5000);
@@ -1344,7 +1384,7 @@ function bindPdfAndPodcastOutletControls() {
   const translateBtn = byId('translateBtn');
   if (translateBtn) {
     translateBtn.onclick = async () => {
-      if (!isByokActive() && !requireSignedInUser()) return;
+      if (!isByokActive() && !openrouterKey.trim() && !requireSignedInUser()) return;
       const currentText = getEditorTextValue().trim();
       const targetLang = byId<HTMLSelectElement>('translateLang')?.value || 'Urdu';
       if (!currentText) {
@@ -1618,6 +1658,7 @@ function route(moveFocus: boolean) {
           getCurrentUser: () => currentUser,
           isByokActive,
           getByokKey: () => byokKey.trim(),
+          getOpenrouterKey: () => openrouterKey.trim(),
           navigateToPage: (target, focus) => navigateToPage(target, focus),
         });
       })();
@@ -2339,13 +2380,18 @@ function syncByokUi() {
   const byokWrap = byId('byokWrap');
   if (byokWrap) byokWrap.hidden = !byokEnabled;
   const byokSum = byId('byokSummary');
+  const hasOr = Boolean(openrouterKey.trim());
   if (byokSum) {
     if (isByokActive()) {
-      byokSum.textContent = 'Own Gemini API Key (Unlimited Mode active)';
+      byokSum.textContent = hasOr
+        ? 'Own Gemini & OpenRouter API Keys (Unlimited + Backup active)'
+        : 'Own Gemini API Key (Unlimited Mode active)';
     } else if (byokEnabled) {
       byokSum.textContent = 'Own Gemini API Key (enter key to activate Unlimited Mode)';
+    } else if (hasOr) {
+      byokSum.textContent = 'Own Gemini & OpenRouter API Keys (OpenRouter Backup active)';
     } else {
-      byokSum.textContent = 'Own Gemini API Key (optional Unlimited Mode)';
+      byokSum.textContent = 'Own Gemini & OpenRouter API Keys (Unlimited & Backup Mode)';
     }
   }
   const notice = byId('backendNotice');
@@ -2507,6 +2553,8 @@ function bindWorkspaceInteractionsOnce() {
   $<HTMLSelectElement>('#speed').value = String(cfg.speed);
   $<HTMLInputElement>('#byokEnabled').checked = byokEnabled;
   $<HTMLInputElement>('#byokKey').value = byokKey;
+  const orKeyEl = document.getElementById('openrouterKey') as HTMLInputElement | null;
+  if (orKeyEl) orKeyEl.value = openrouterKey;
 
   byId('openPdfStudioShortcut')?.addEventListener('click', () => navigateToPage('pdfStudio', true));
   byId('openPodcastStudioShortcut')?.addEventListener('click', () => navigateToPage('podcastStudio', true));
@@ -2562,6 +2610,42 @@ function bindWorkspaceInteractionsOnce() {
     updateCounts();
     $('#byokStatus').textContent = 'Saved API key removed from browser storage.';
     $('#byokEnabled').focus();
+  });
+
+  orKeyEl?.addEventListener('input', () => {
+    openrouterKey = orKeyEl.value.trim();
+    store.set('vs.openrouterKey', openrouterKey);
+    const podOrInp = document.getElementById('podcastOpenrouterKey') as HTMLInputElement | null;
+    if (podOrInp && podOrInp.value !== openrouterKey) podOrInp.value = openrouterKey;
+    syncByokUi();
+    const st = document.getElementById('openrouterStatus');
+    if (st) {
+      st.textContent = openrouterKey
+        ? 'OpenRouter backup key saved locally in this browser.'
+        : 'OpenRouter backup key cleared.';
+    }
+  });
+
+  document.getElementById('openrouterToggleVis')?.addEventListener('click', () => {
+    if (!orKeyEl) return;
+    const btn = document.getElementById('openrouterToggleVis');
+    const show = orKeyEl.type === 'password';
+    orKeyEl.type = show ? 'text' : 'password';
+    if (btn) {
+      btn.setAttribute('aria-pressed', String(show));
+      btn.textContent = show ? 'Hide key' : 'Show key';
+    }
+  });
+
+  document.getElementById('openrouterClear')?.addEventListener('click', () => {
+    openrouterKey = '';
+    store.set('vs.openrouterKey', '');
+    if (orKeyEl) orKeyEl.value = '';
+    const podOrInp = document.getElementById('podcastOpenrouterKey') as HTMLInputElement | null;
+    if (podOrInp) podOrInp.value = '';
+    syncByokUi();
+    const st = document.getElementById('openrouterStatus');
+    if (st) st.textContent = 'Saved OpenRouter key removed from browser storage.';
   });
 
   $('#model').addEventListener('change', (e) => {
@@ -3049,11 +3133,17 @@ async function callByokTts(
   signal?: AbortSignal
 ): Promise<ServerTtsResult> {
   const cachedModel = workingByokModelMap.get(model);
-  const candidates = getModelFallbackOrder(cachedModel || model);
+  const baseOrder = getModelFallbackOrder(model);
+  const candidates = cachedModel ? [cachedModel, ...baseOrder.filter((m) => m !== cachedModel)] : baseOrder;
   let lastStatus = 0;
   let lastRawText = '';
+  let lastRetryMsg = '';
 
-  for (const candidateModel of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    const candidateModel = candidates[i];
+    if (signal?.aborted) {
+      return { kind: 'abort', msg: 'Cancelled.' };
+    }
     let res: Response;
     try {
       res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent`, {
@@ -3067,10 +3157,11 @@ async function callByokTts(
       });
     } catch (e) {
       const name = e instanceof Error ? e.name : '';
-      return {
-        kind: name === 'AbortError' ? 'abort' : 'network',
-        msg: name === 'AbortError' ? 'Cancelled.' : 'Network error reaching Google Gemini API.',
-      };
+      if (name === 'AbortError') {
+        return { kind: 'abort', msg: 'Cancelled.' };
+      }
+      lastRetryMsg = 'Network error reaching Google Gemini API.';
+      continue;
     }
 
     lastStatus = res.status;
@@ -3084,35 +3175,48 @@ async function callByokTts(
         const parts = parsed.candidates?.[0]?.content?.parts || [];
         const inlineAudio = parts.map((p) => p.inlineData).find((d) => d && d.data);
         if (!inlineAudio) {
-          return { kind: 'bad', msg: 'No audio returned from your Gemini key. Try adjusting text or style.' };
+          lastRetryMsg = 'No audio returned from your Gemini key. Try adjusting text or style.';
+          continue;
         }
         workingByokModelMap.set(model, candidateModel);
         return { kind: 'ok', d: inlineAudio };
       } catch {
-        return { kind: 'retry', msg: 'Could not parse audio response from Gemini.' };
+        lastRetryMsg = 'Could not parse audio response from Gemini.';
+        continue;
       }
-    }
-
-    if (res.status === 404) {
-      continue;
     }
 
     const info = classify(res.status, lastRawText);
     if (info.kind === 'badkey') {
       return { kind: 'bad', msg: 'Your personal Gemini API key appears invalid or lacks permission.' };
     }
-    if (info.kind === 'minute' || info.kind === 'day') {
-      return { kind: 'retry', msg: 'Your personal Gemini API key hit a temporary rate limit. Retrying…' };
-    }
-    if (info.kind === 'bad') {
+    if (info.kind === 'bad' && res.status === 400) {
       return { kind: 'bad', msg: `Gemini API rejected the request (${res.status}).` };
     }
+
+    if (res.status === 404 || res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
+      lastRetryMsg =
+        info.kind === 'minute' || info.kind === 'day'
+          ? 'Your personal Gemini API key hit a temporary rate limit. Retrying…'
+          : `Gemini API temporary error (${res.status}).`;
+      if (i + 1 < candidates.length && (res.status === 429 || res.status === 503)) {
+        await new Promise((r) => window.setTimeout(r, 250));
+      }
+      continue;
+    }
+
     return { kind: 'retry', msg: `Gemini API temporary error (${res.status}).` };
   }
 
+  if (lastStatus === 404) {
+    return {
+      kind: 'bad',
+      msg: `No compatible Gemini TTS speech model accepted this API key (HTTP 404). Enable the Generative Language API on your Google AI Studio key or select Gemini 2.5 Flash TTS.`,
+    };
+  }
   return {
-    kind: 'bad',
-    msg: `No compatible Gemini TTS speech model accepted this API key (HTTP ${lastStatus || 404}). Enable the Generative Language API on your Google AI Studio key or select Gemini 2.5 Flash TTS.`,
+    kind: lastRetryMsg ? 'retry' : 'bad',
+    msg: lastRetryMsg || `Gemini TTS models are currently busy (HTTP ${lastStatus || 503}). Please retry.`,
   };
 }
 
@@ -3874,39 +3978,129 @@ function setStudioErr(msg: string) {
   if (errEl) errEl.textContent = msg;
 }
 
+const STUDIO_GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const OPENROUTER_BYOK_MODELS = [
+  'google/gemini-2.5-flash',
+  'openai/gpt-4o-mini',
+  'meta-llama/llama-3.3-70b-instruct:free',
+  'qwen/qwen-2.5-72b-instruct',
+  'openrouter/free',
+];
+
+function stripJsonCodeFences(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('```')) {
+    return trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  }
+  return trimmed;
+}
+
+async function callOpenRouterByokCompletion(opts: {
+  key: string;
+  systemInstruction: string;
+  prompt: string;
+  expectJson: boolean;
+}): Promise<string> {
+  let lastErr = 'OpenRouter request failed.';
+  for (const model of OPENROUTER_BYOK_MODELS) {
+    try {
+      const payload: Record<string, unknown> = {
+        model,
+        messages: [
+          { role: 'system', content: opts.systemInstruction },
+          { role: 'user', content: opts.prompt },
+        ],
+        temperature: 0.7,
+      };
+      if (opts.expectJson) {
+        payload.response_format = { type: 'json_object' };
+      }
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${opts.key}`,
+          'HTTP-Referer': window.location.origin,
+          'X-Title': 'Voice Studio',
+        },
+        body: JSON.stringify(payload),
+      });
+      const raw = await res.text();
+      if (res.ok) {
+        const parsed = JSON.parse(raw) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const text = (parsed.choices?.[0]?.message?.content || '').trim();
+        if (text) return text;
+        continue;
+      }
+      try {
+        const errJson = JSON.parse(raw) as { error?: { message?: string } };
+        if (errJson.error?.message) lastErr = errJson.error.message.slice(0, 200);
+      } catch {
+        lastErr = `OpenRouter HTTP ${res.status}`;
+      }
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(`OpenRouter API key rejected (${res.status}).`);
+      }
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : 'Network error reaching OpenRouter.';
+    }
+  }
+  throw new Error(lastErr);
+}
+
 async function callByokStudioText(systemInstruction: string, prompt: string, key: string): Promise<string> {
-  const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
   let lastStatus = 0;
   let lastMsg = '';
-  for (const m of models) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      }),
-    });
-    lastStatus = res.status;
-    const raw = await res.text();
-    if (res.ok) {
-      const parsed = JSON.parse(raw) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const out = (parsed.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
-      if (!out) throw new Error('Gemini returned an empty script.');
-      return out;
-    }
-    if (res.status !== 404) {
+  if (key.trim()) {
+    for (const m of STUDIO_GEMINI_MODELS) {
+      let res: Response;
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key.trim() },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          }),
+        });
+      } catch {
+        lastMsg = 'Network error reaching Google Gemini API.';
+        continue;
+      }
+      lastStatus = res.status;
+      const raw = await res.text();
+      if (res.ok) {
+        const parsed = JSON.parse(raw) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const out = (parsed.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+        if (out) return out;
+        continue;
+      }
       try {
         lastMsg = (JSON.parse(raw) as { error?: { message?: string } }).error?.message || '';
       } catch {
         // Ignore
       }
-      throw new Error(lastMsg || `Gemini API returned HTTP ${res.status}.`);
+      if (![404, 429, 500, 502, 503, 504].includes(res.status)) {
+        break;
+      }
     }
   }
-  throw new Error(`No compatible Gemini text model accepted your API key (HTTP ${lastStatus || 404}).`);
+
+  const cleanOr = openrouterKey.trim();
+  if (cleanOr) {
+    return callOpenRouterByokCompletion({
+      key: cleanOr,
+      systemInstruction,
+      prompt,
+      expectJson: false,
+    });
+  }
+
+  throw new Error(lastMsg || `No compatible Gemini text model accepted your API key (HTTP ${lastStatus || 404}).`);
 }
 
 async function callByokStudioStructured(
@@ -3915,42 +4109,68 @@ async function callByokStudioStructured(
   responseSchema: Record<string, unknown>,
   key: string
 ): Promise<Record<string, unknown>> {
-  const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
   let lastStatus = 0;
   let lastMsg = '';
-  for (const m of models) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ role: 'user', parts }],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          responseSchema,
-        },
-      }),
-    });
-    lastStatus = res.status;
-    const raw = await res.text();
-    if (res.ok) {
-      const parsed = JSON.parse(raw) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      };
-      const jsonText = (parsed.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
-      if (!jsonText) throw new Error('Gemini returned an empty plan.');
-      return JSON.parse(jsonText) as Record<string, unknown>;
-    }
-    if (res.status !== 404) {
+  if (key.trim()) {
+    for (const m of STUDIO_GEMINI_MODELS) {
+      let res: Response;
+      try {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key.trim() },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              responseSchema,
+            },
+          }),
+        });
+      } catch {
+        lastMsg = 'Network error reaching Google Gemini API.';
+        continue;
+      }
+      lastStatus = res.status;
+      const raw = await res.text();
+      if (res.ok) {
+        const parsed = JSON.parse(raw) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const jsonText = (parsed.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
+        if (jsonText) {
+          return JSON.parse(stripJsonCodeFences(jsonText)) as Record<string, unknown>;
+        }
+        continue;
+      }
       try {
         lastMsg = (JSON.parse(raw) as { error?: { message?: string } }).error?.message || '';
       } catch {
         // Ignore
       }
-      throw new Error(lastMsg || `Gemini API returned HTTP ${res.status}.`);
+      if (![404, 429, 500, 502, 503, 504].includes(res.status)) {
+        break;
+      }
     }
   }
-  throw new Error(`No compatible Gemini model accepted your API key (HTTP ${lastStatus || 404}).`);
+
+  const cleanOr = openrouterKey.trim();
+  const hasBinary = parts.some((p) => Boolean(p.inlineData));
+  const textPrompt = parts
+    .map((p) => (typeof p.text === 'string' ? p.text : ''))
+    .filter(Boolean)
+    .join('\n\n');
+  if (cleanOr && textPrompt && !hasBinary) {
+    const out = await callOpenRouterByokCompletion({
+      key: cleanOr,
+      systemInstruction: `${systemInstruction}\n\nRespond ONLY with valid raw JSON matching this schema (no markdown code fences): ${JSON.stringify(responseSchema)}`,
+      prompt: textPrompt,
+      expectJson: true,
+    });
+    return JSON.parse(stripJsonCodeFences(out)) as Record<string, unknown>;
+  }
+
+  throw new Error(lastMsg || `No compatible Gemini model accepted your API key (HTTP ${lastStatus || 404}).`);
 }
 
 async function postStudioEndpoint<T extends Record<string, unknown>>(payload: Record<string, unknown>): Promise<T> {
@@ -3958,12 +4178,26 @@ async function postStudioEndpoint<T extends Record<string, unknown>>(payload: Re
     throw new Error('Please sign in and verify your email first.');
   }
   const token = await currentUser.getIdToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
+  const cleanOr = openrouterKey.trim();
+  if (cleanOr) {
+    headers['x-user-openrouter-key'] = cleanOr;
+  }
   const res = await fetch('/api/studio', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers,
     body: JSON.stringify(payload),
   });
-  const data = (await res.json()) as T & { error?: string; quota?: QuotaState };
+  const rawText = await res.text();
+  let data = {} as T & { error?: string; quota?: QuotaState };
+  try {
+    data = JSON.parse(rawText) as T & { error?: string; quota?: QuotaState };
+  } catch {
+    throw new Error(`AI studio returned invalid response (HTTP ${res.status}).`);
+  }
   if (!res.ok) {
     throw new Error(data.error || `AI studio failed (${res.status}).`);
   }
@@ -3978,28 +4212,45 @@ async function runStudioAction(
     | { action: 'podcast'; topic: string; length: string }
     | { action: 'translate'; text: string; targetLang: string }
 ): Promise<string> {
-  if (isByokActive()) {
-    const key = byokKey.trim();
+  const buildSysAndPrompt = () => {
     if (payload.action === 'podcast') {
-      const sys =
-        'You write natural two-speaker conversational podcast scripts for text-to-speech playback. Output ONLY lines prefixed with "Host: " or "Guest: ". Never use markdown formatting, asterisks, or stage directions.';
-      const prompt =
-        payload.length === 'medium'
-          ? `Write a conversational 8 to 10 turn podcast discussion between Host and Guest about:\n\n${payload.topic}`
-          : `Write a crisp 5 to 6 turn podcast discussion between Host and Guest about:\n\n${payload.topic}`;
-      return callByokStudioText(sys, prompt, key);
+      return {
+        sys: 'You write natural two-speaker conversational podcast scripts for text-to-speech playback. Output ONLY lines prefixed with "Host: " or "Guest: ". Never use markdown formatting, asterisks, or stage directions.',
+        prompt:
+          payload.length === 'medium'
+            ? `Write a conversational 8 to 10 turn podcast discussion between Host and Guest about:\n\n${payload.topic}`
+            : `Write a crisp 5 to 6 turn podcast discussion between Host and Guest about:\n\n${payload.topic}`,
+      };
     }
-    const sys =
-      'You translate and adapt scripts for natural human speech synthesis. Preserve any speaker labels like "Host:", "Guest:", "A:", or "B:" verbatim if present. Return ONLY the translated spoken text.';
-    const prompt = `Translate and naturally adapt the following text into ${payload.targetLang} so it reads smoothly aloud:\n\n${payload.text}`;
-    return callByokStudioText(sys, prompt, key);
+    return {
+      sys: 'You translate and adapt scripts for natural human speech synthesis. Preserve any speaker labels like "Host:", "Guest:", "A:", or "B:" verbatim if present. Return ONLY the translated spoken text.',
+      prompt: `Translate and naturally adapt the following text into ${payload.targetLang} so it reads smoothly aloud:\n\n${payload.text}`,
+    };
+  };
+
+  if (isByokActive() || ((!currentUser || !currentUser.emailVerified) && openrouterKey.trim())) {
+    const { sys, prompt } = buildSysAndPrompt();
+    return callByokStudioText(sys, prompt, isByokActive() ? byokKey.trim() : '');
   }
 
-  const data = await postStudioEndpoint<{ script?: string }>(payload);
-  if (!data.script) {
-    throw new Error('AI studio returned an empty script.');
+  try {
+    const data = await postStudioEndpoint<{ script?: string }>(payload);
+    if (!data.script) {
+      throw new Error('AI studio returned an empty script.');
+    }
+    return data.script;
+  } catch (err) {
+    if (openrouterKey.trim()) {
+      const { sys, prompt } = buildSysAndPrompt();
+      return callOpenRouterByokCompletion({
+        key: openrouterKey.trim(),
+        systemInstruction: sys,
+        prompt,
+        expectJson: false,
+      });
+    }
+    throw err;
   }
-  return data.script;
 }
 
 function setPdfAgentStatus(msg: string) {

@@ -185,7 +185,10 @@ const HOME_HTML = `<section id="tool" data-page-section="tool">
           <span>Use my own Gemini API key for this preview (saved only in browser)</span>
         </label>
         <label for="tryItByokKey">Gemini API key (optional)</label>
-        <input id="tryItByokKey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
+        <div class="input-inline-row">
+          <input id="tryItByokKey" type="password" autocomplete="off" spellcheck="false" placeholder="AIza...">
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free Gemini Key ↗</a>
+        </div>
       </details>
 
       <div class="btn-group">
@@ -605,6 +608,19 @@ const PODCAST_STUDIO_HTML = `<section id="podcastStudio" data-page-section="podc
       <button id="recordFromStudioBtn" type="button" class="sec">Generate audio now</button>
     </div>
 
+    <details class="panel" id="podcastOpenrouterPanel">
+      <summary>Backup AI Key (OpenRouter &amp; Gemini Free Links — fixes High Demand errors)</summary>
+      <label for="podcastOpenrouterKey">Optional OpenRouter API Key (auto-fallback for Podcast &amp; Translation when Gemini is busy)</label>
+      <div class="input-inline-row">
+        <input id="podcastOpenrouterKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-...">
+        <button id="podcastOpenrouterToggleVis" type="button" class="sec" aria-pressed="false">Show</button>
+        <button id="podcastOpenrouterClear" type="button" class="sec">Clear</button>
+        <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free OpenRouter Key ↗</a>
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free Gemini Key ↗</a>
+      </div>
+      <p id="podcastOpenrouterStatus" class="hint" role="status" aria-live="polite">Saved only in your browser (shared with Speech Studio &amp; Video Automation).</p>
+    </details>
+
     <p id="studioStatus" class="hint" role="status" aria-live="polite"></p>
     <p id="studioErr" class="hint err-msg" role="alert" aria-live="assertive"></p>
   </div>
@@ -1017,6 +1033,19 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           <label for="autoCustomStyleInput">Custom speaking style prompt (never spoken aloud)</label>
           <input id="autoCustomStyleInput" type="text" dir="auto" maxlength="200" placeholder="Example: gripping investigative YouTube documentary host with crisp emphasis">
         </div>
+
+        <details class="panel" id="autoBackupAiPanel">
+          <summary>Backup AI Key (OpenRouter &amp; Gemini Free Links — fixes High Demand 503 errors)</summary>
+          <label for="autoOpenrouterKey">Optional OpenRouter API Key (auto-fallback for Cartoon Dialogue &amp; Storyboard planning)</label>
+          <div class="input-inline-row">
+            <input id="autoOpenrouterKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-...">
+            <button id="autoOpenrouterToggleVis" type="button" class="sec" aria-pressed="false">Show</button>
+            <button id="autoOpenrouterClear" type="button" class="sec">Clear</button>
+            <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free OpenRouter Key ↗</a>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free Gemini Key ↗</a>
+          </div>
+          <p id="autoOpenrouterStatus" class="hint" role="status" aria-live="polite">Saved strictly in your browser. If Gemini is experiencing high demand, dialogue and storyboard planning switch automatically to OpenRouter.</p>
+        </details>
 
         <hr class="divider">
 

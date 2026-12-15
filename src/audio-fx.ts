@@ -55,9 +55,9 @@ function resampleMonoPcmToFloat32(pcmBytes: Uint8Array, srcRate: number, dstRate
  * Pitch-preserving WSOLA speech time-scaler for clean YouTube pacing (e.g. 0.92x..1.15x).
  */
 function timeStretchFloat32(input: Float32Array, sampleRate: number, speed: number): Float32Array {
-  if (!input.length || Math.abs(speed - 1.0) < 0.015) return input;
-  const clampedSpeed = Math.max(0.8, Math.min(1.3, speed));
   const winSize = Math.round(sampleRate * 0.044); // 44ms window
+  if (input.length <= winSize || Math.abs(speed - 1.0) < 0.015) return input;
+  const clampedSpeed = Math.max(0.8, Math.min(1.3, speed));
   const halfWin = winSize >> 1;
   const synHop = halfWin;
   const searchRadius = Math.round(sampleRate * 0.012);

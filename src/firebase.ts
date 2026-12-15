@@ -639,6 +639,7 @@ export interface ServerConfigDoc {
   pixabayApiKey?: string;
   pexelsApiKey?: string;
   freesoundApiKey?: string;
+  openrouterApiKey?: string;
   updatedBy: string;
   updatedAt?: { toDate?: () => Date };
 }
@@ -649,12 +650,13 @@ function maskKeyVal(rawVal?: string): string {
 }
 
 export async function adminGetServerConfig(): Promise<
-  | (Omit<ServerConfigDoc, 'geminiApiKey' | 'pixabayApiKey' | 'pexelsApiKey' | 'freesoundApiKey'> & {
+  | (Omit<ServerConfigDoc, 'geminiApiKey' | 'pixabayApiKey' | 'pexelsApiKey' | 'freesoundApiKey' | 'openrouterApiKey'> & {
       hasGeminiApiKey: boolean;
       geminiApiKeyMasked: string;
       pixabayKeyMasked: string;
       pexelsKeyMasked: string;
       freesoundKeyMasked: string;
+      openrouterKeyMasked: string;
     })
   | null
 > {
@@ -682,6 +684,7 @@ export async function adminGetServerConfig(): Promise<
       pixabayKeyMasked: maskKeyVal(raw.pixabayApiKey),
       pexelsKeyMasked: maskKeyVal(raw.pexelsApiKey),
       freesoundKeyMasked: maskKeyVal(raw.freesoundApiKey),
+      openrouterKeyMasked: maskKeyVal(raw.openrouterApiKey),
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, path);
@@ -703,6 +706,7 @@ export async function adminSaveServerConfig(input: {
   pixabayApiKey?: string;
   pexelsApiKey?: string;
   freesoundApiKey?: string;
+  openrouterApiKey?: string;
   updatedBy: string;
 }): Promise<void> {
   const path = 'serverConfig/runtime';
@@ -729,6 +733,9 @@ export async function adminSaveServerConfig(input: {
   }
   if (typeof input.freesoundApiKey === 'string' && input.freesoundApiKey !== '__KEEP__') {
     commonFields.freesoundApiKey = input.freesoundApiKey.trim().slice(0, 256);
+  }
+  if (typeof input.openrouterApiKey === 'string' && input.openrouterApiKey !== '__KEEP__') {
+    commonFields.openrouterApiKey = input.openrouterApiKey.trim().slice(0, 256);
   }
 
   try {

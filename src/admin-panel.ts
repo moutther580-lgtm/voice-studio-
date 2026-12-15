@@ -107,6 +107,7 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     keySource?: string;
     adminKeyMasked?: string;
     envKeyMasked?: string;
+    openrouterKeyMasked?: string;
     dailyFreeCharLimit?: number;
     globalDailyFreeChars?: number;
     maintenanceMode?: boolean;
@@ -133,7 +134,7 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     }
     $('#adminMaintBadge').textContent = data.maintenanceMode ? 'Mode: Maintenance PAUSED' : 'Mode: Live Active';
     $('#adminMaskedKeysInfo').textContent =
-      `Active Admin Key: ${data.adminKeyMasked || 'Not set'} · Host Env Key: ${data.envKeyMasked || 'Not set'}`;
+      `Active Admin Key: ${data.adminKeyMasked || 'Not set'} · Host Env Key: ${data.envKeyMasked || 'Not set'} · OpenRouter Fallback: ${data.openrouterKeyMasked || 'Not set'}`;
     const stockInfoEl = document.getElementById('adminMaskedStockKeysInfo');
     if (stockInfoEl) {
       stockInfoEl.textContent = `Pixabay: ${data.pixabayKeyMasked || 'Not set'} · Pexels: ${data.pexelsKeyMasked || 'Not set'} · Freesound: ${data.freesoundKeyMasked || 'Not set'}`;
@@ -195,6 +196,7 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
         applyServerBadges({
           keySource: cachedSummary.hasGeminiApiKey ? 'admin' : 'env',
           adminKeyMasked: cachedSummary.geminiApiKeyMasked,
+          openrouterKeyMasked: cachedSummary.openrouterKeyMasked,
           dailyFreeCharLimit: cachedSummary.dailyFreeCharLimit,
           globalDailyFreeChars: cachedSummary.globalDailyFreeChars,
           maintenanceMode: cachedSummary.maintenanceMode,
@@ -250,6 +252,17 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     inp.type = isHidden ? 'text' : 'password';
     btn.textContent = isHidden ? 'Hide' : 'Show';
   };
+
+  const toggleOrVisBtn = document.getElementById('adminToggleOrKeyVis') as HTMLButtonElement | null;
+  if (toggleOrVisBtn) {
+    toggleOrVisBtn.onclick = () => {
+      const inp = document.getElementById('adminCfgOpenrouterKey') as HTMLInputElement | null;
+      if (!inp) return;
+      const isHidden = inp.type === 'password';
+      inp.type = isHidden ? 'text' : 'password';
+      toggleOrVisBtn.textContent = isHidden ? 'Hide' : 'Show';
+    };
+  }
 
   $('#adminTestKeyBtn').onclick = async () => {
     const user = hooks.getCurrentUser();
@@ -363,6 +376,8 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     const saveBtn = $<HTMLButtonElement>('#adminSaveServerBtn');
     const clearBtn = $<HTMLButtonElement>('#adminClearKeyBtn');
     const typedKey = $<HTMLInputElement>('#adminCfgApiKey').value.trim();
+    const typedOpenrouter =
+      (document.getElementById('adminCfgOpenrouterKey') as HTMLInputElement | null)?.value.trim() || '';
     const dailyFreeCharLimit = Math.max(
       0,
       Math.min(1000000, parseInt($<HTMLInputElement>('#adminCfgDailyLimit').value, 10) || 3000)
@@ -415,6 +430,7 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
           action: 'save_config',
           clearApiKey: clearKey,
           geminiApiKey: clearKey ? '' : typedKey || '__KEEP__',
+          openrouterApiKey: typedOpenrouter || '__KEEP__',
           dailyFreeCharLimit,
           globalDailyFreeChars,
           maintenanceMode,
@@ -453,6 +469,12 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
       $<HTMLInputElement>('#adminCfgApiKey').value = '';
       $<HTMLInputElement>('#adminCfgApiKey').type = 'password';
       $('#adminToggleKeyVis').textContent = 'Show';
+      const orInputEl = document.getElementById('adminCfgOpenrouterKey') as HTMLInputElement | null;
+      if (orInputEl) {
+        orInputEl.value = '';
+        orInputEl.type = 'password';
+      }
+      if (toggleOrVisBtn) toggleOrVisBtn.textContent = 'Show';
       $<HTMLInputElement>('#adminVercelToken').value = '';
       ['adminCfgPixabayKey', 'adminCfgPexelsKey', 'adminCfgFreesoundKey'].forEach((id) => {
         const inp = document.getElementById(id) as HTMLInputElement | null;
@@ -463,6 +485,7 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
         await fb.adminSaveServerConfig({
           geminiApiKey: clearKey ? '' : typedKey,
           preserveExistingKey: !clearKey && !typedKey,
+          openrouterApiKey: typedOpenrouter || '__KEEP__',
           dailyFreeCharLimit,
           globalDailyFreeChars,
           maintenanceMode,
@@ -545,6 +568,8 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
     const fb = await getFirebaseMod();
     const btn = $<HTMLButtonElement>('#adminPushVercelBtn');
     const typedKey = $<HTMLInputElement>('#adminCfgApiKey').value.trim();
+    const typedOpenrouter =
+      (document.getElementById('adminCfgOpenrouterKey') as HTMLInputElement | null)?.value.trim() || '';
     const dailyFreeCharLimit = Math.max(
       0,
       Math.min(1000000, parseInt($<HTMLInputElement>('#adminCfgDailyLimit').value, 10) || 3000)
@@ -576,6 +601,7 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
         body: JSON.stringify({
           action: 'push_vercel_env',
           geminiApiKey: typedKey || undefined,
+          openrouterApiKey: typedOpenrouter || undefined,
           pixabayApiKey: typedPixabay || undefined,
           pexelsApiKey: typedPexels || undefined,
           freesoundApiKey: typedFreesound || undefined,
@@ -597,10 +623,18 @@ export function mountAdminPanel(hooks: AdminHostHooks): void {
       $<HTMLInputElement>('#adminCfgApiKey').value = '';
       $<HTMLInputElement>('#adminCfgApiKey').type = 'password';
       $('#adminToggleKeyVis').textContent = 'Show';
-      if (typedKey) {
+      const orInputEl = document.getElementById('adminCfgOpenrouterKey') as HTMLInputElement | null;
+      if (orInputEl) {
+        orInputEl.value = '';
+        orInputEl.type = 'password';
+      }
+      if (toggleOrVisBtn) toggleOrVisBtn.textContent = 'Show';
+      if (typedKey || typedOpenrouter) {
         await fb
           .adminSaveServerConfig({
-            geminiApiKey: typedKey,
+            geminiApiKey: typedKey || undefined,
+            preserveExistingKey: !typedKey,
+            openrouterApiKey: typedOpenrouter || '__KEEP__',
             dailyFreeCharLimit,
             globalDailyFreeChars,
             maintenanceMode: $<HTMLInputElement>('#adminCfgMaintenance').checked,
