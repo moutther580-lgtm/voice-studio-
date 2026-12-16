@@ -2362,3 +2362,50 @@ html.dark .auto-step-item[data-state='error'] .auto-step-state {
   border: 1px solid var(--line);
   background: #070c16;
 }
+
+.auto-dl-primary {
+  width: 100%;
+  min-height: 58px;
+  font-size: 1.08rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.auto-tools-details {
+  margin-top: 14px;
+  background: var(--bg);
+}
+
+.auto-py-output {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.auto-story-pre {
+  margin-top: 10px;
+  padding: 12px;
+  max-height: 280px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: #0b1322;
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.auto-sfx-badge {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--pri);
+}
+

@@ -43,6 +43,8 @@ const KNOWN_PUBLIC_OR_APP_PATHS = new Set([
   '/urdu-tts',
   '/podcast-studio',
   '/video-subtitles',
+  '/automation',
+  '/automation-studio',
   '/guides',
   '/guides/pdf-textbook-to-mp3-audio',
   '/guides/urdu-text-to-speech-mixed-english-terms',

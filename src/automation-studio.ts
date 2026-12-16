@@ -33,6 +33,18 @@ import {
 } from './tts-core';
 import type { InlineAudioData, SubtitleSegment } from './types';
 import type { VideoAspect } from './video-export';
+import {
+  buildStoryTsSource,
+  detectScriptCharacter,
+  detectScriptProp,
+  detectScriptSetting,
+  createThreeWorldSession,
+} from './three-world-engine';
+import {
+  analyzeAndPaceScenesWithPython,
+  extractSfxKeywordLocally,
+  finalizeMp4WithFfmpegWasm,
+} from './browser-py-ffmpeg';
 
 export interface StockCandidate {
   id: string;
@@ -60,8 +72,12 @@ interface AutomationSceneState {
   transition: SceneTransition;
   motion: SceneMotion;
   sfxCue: SfxCue;
+  sfxQuery?: string;
+  matchedSfxCandidate?: StockCandidate | null;
   characterMood?: string;
   companionMood?: string;
+  characterType?: string;
+  companionType?: string;
   speakerRole?: 'host' | 'companion';
   cameraShot?: string;
   settingTheme?: string;
@@ -70,6 +86,109 @@ interface AutomationSceneState {
   selectedCandidateIdx: number;
   searching: boolean;
 }
+
+export const PAKISTANI_VIRAL_IDEAS = [
+  {
+    title: 'Sultan The Eid Bakra (Nakhray Aur Mandi)',
+    desc: 'Bakra mandi ka sab se nakhreela bakra Sultan, jisko khareedne ke liye Chacha Bashir ne poori jaan laga di.',
+    topic: 'Sultan The Eid Bakra: Mandi ka sab se nakhreela aur qeemti 4-taangon wala seengon wala bakra',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'ghar-ka-aangan',
+    prop: 'rassi',
+    character: 'bakra-sultan',
+    companion: 'chacha-bashir',
+  },
+  {
+    title: 'Chacha Bashir Aur Subah Ka Lota',
+    desc: 'Puraane mohallay ke aangan me subah savere Chacha Bashir ka brass lota, charpai aur radio ki kahani.',
+    topic: 'Chacha Bashir Aur Subah Ka Lota: Aangan me charpai par baith kar subah ki dhoop aur desi asool',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'ghar-ka-aangan',
+    prop: 'lota',
+    character: 'chacha-bashir',
+    companion: 'host-90s',
+  },
+  {
+    title: 'Dadi Ki Laathi Aur Naseehat',
+    desc: 'Dadi jaan ka purana dupatta, hathon me laathi aur smartphone ke zamane me purane daur ke azeem mashwaray.',
+    topic: 'Dadi Ki Laathi Aur Naseehat: Dadi jaan ki hansi, purani yaadein aur aangan me charpai ki sabaq aamooz kahani',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'ghar-ka-aangan',
+    prop: 'laathi',
+    character: 'dadi-elder',
+    companion: 'student-learner',
+  },
+  {
+    title: 'Chai Dhaba Aur Subah Ki Siasat',
+    desc: 'Pakistani roadside dhaba par garma garam doodh patti chai ki pyali aur har qism ki siasat par tabsara.',
+    topic: 'Chai Dhaba Aur Subah Ki Siasat: Roadside chai dhaba, kanchi ke glass, dhoodh patti aur doston ki gup shup',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'chai-dhaba',
+    prop: 'chai-cup',
+    character: 'dhaba-wala',
+    companion: 'host-90s',
+  },
+  {
+    title: 'KKH: Duniya Ka 8wan Ajooba',
+    desc: 'Karakoram Highway ki buland tareen chotiyan, barfani pahar aur Pakistani truck art ki raftaar.',
+    topic: 'KKH Karakoram Highway: Dunya ka 8wan ajooba, buland tareen pahar aur Khunjerab Pass ka safar',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'highway-kkh',
+    prop: 'truck-art',
+    character: 'host-90s',
+    companion: 'companion-curious',
+  },
+  {
+    title: 'Sialkot Ke Football (FIFA World Cup)',
+    desc: 'Pakistani shehar Sialkot ke hath se sile football jo poori dunya ke FIFA World Cup me khele jaate hain.',
+    topic: 'Sialkot Ke Football: Kaise Pakistani karigar dunya bhar ke World Cup football hath se silitay hain',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'bazaar',
+    prop: 'trophy',
+    character: 'host-90s',
+    companion: 'student-learner',
+  },
+  {
+    title: 'Khewra Salt Mine (Gulabi Namak)',
+    desc: 'Dunya ki doosri barri salt mine, Sikandar-e-Azam ke ghoron ka daryaft karda gulabi namak.',
+    topic: 'Khewra Salt Mine: Pakistan ke gulabi namak ki roshan tareen tareekh aur underground mehal',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'ancient-street',
+    prop: 'crystal',
+    character: 'host-90s',
+    companion: 'companion-curious',
+  },
+  {
+    title: 'Truck Art: Chalti Phirti Gallery',
+    desc: 'Bedford trucks par bane chamakdar mor, sher, taj aur sher-o-shayari ki anokhi kahani.',
+    topic: 'Pakistani Truck Art: Highways par daudti rang barangi truck art aur shero shayari ka jadubhar fann',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'highway-kkh',
+    prop: 'truck-art',
+    character: 'host-90s',
+    companion: 'chacha-bashir',
+  },
+  {
+    title: 'Gali Mohalla Tape-Ball Cricket',
+    desc: 'Tang galiyon me electric wires ke neechay tape-ball cricket ka junoon aur aik tapay ka out.',
+    topic: 'Gali Mohalla Tape Ball Cricket: Tang galiyon me bijli ke taaron ke neechay Pakistani cricket ka jazba',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'gali-mohalla',
+    prop: 'cricket-bat',
+    character: 'student-learner',
+    companion: 'chacha-bashir',
+  },
+  {
+    title: 'Biryani Debate: Karachi vs Lahore',
+    desc: 'Biryani me aaloo hona chahiye ya nahi? Subah sham chalne wali sab se garma garam pakistani food debate.',
+    topic: 'Biryani Debate: Karachi biryani vs Lahori pulao, aaloo ki behas aur aangan ki dawat',
+    preset: 'cartoon_dialogue_shorts',
+    setting: 'ghar-ka-aangan',
+    prop: 'biryani-plate',
+    character: 'dhaba-wala',
+    companion: 'chacha-bashir',
+  },
+];
 
 interface PresetConfig {
   label: string;
@@ -93,7 +212,7 @@ const AUTOMATION_PRESETS: Record<string, PresetConfig> = {
     voice: 'Puck',
     voice2: 'Kore',
     sceneCount: '6',
-    musicMood: 'uplifting',
+    musicMood: 'march',
     musicVol: '0.4',
     sfxVol: '0.75',
     transitionMode: 'zoom-reveal',
@@ -268,22 +387,24 @@ async function fetchDirectByokStoryboard(opts: {
         : 'You are a world-class YouTube documentary director, scriptwriter, and visual editor.',
     'CRITICAL RULE — STRICT TOPIC FIDELITY: Stay 100% faithful to the user\'s exact topic, premise, script, facts, and angle. Never drift off-topic or pad with generic filler.',
     'Create original, authentic, non-repetitive educational/story video storyboards compliant with 2026/2027 YouTube monetization policies (varied camera angles, real commentary, zero repetitive slideshow loops).',
-    'For every scene return: sceneTitle, calloutText (2-6 razor-sharp words), narrationText (clean spoken text, ZERO speaker labels like "Host:", zero markdown or asterisks), visualQuery (2-5 concrete English keywords), visualAltHint (descriptive alt text for blind creators), transition (crossfade|slide-left|slide-right|zoom-reveal|dip-black), motion (zoom-in|zoom-out|pan-left|pan-right), sfxCue (whoosh|chime|impact|riser|pop|sparkle|boing|none), characterMood (curious|excited|surprised|determined|thinking|happy), companionMood (curious|excited|surprised|determined|thinking|happy), speakerRole (host|companion), cameraShot (wide|medium|close-up|two-shot), settingTheme (sky|city|forest|space|studio|library|neon-lab|ancient-street), propIcon (lightbulb|rocket|coin|book|mic|trophy|clock|shield|chart).',
+    'For every scene return: sceneTitle, calloutText (2-6 razor-sharp words), narrationText (clean spoken text, ZERO speaker labels like "Host:", zero markdown or asterisks), visualQuery (2-5 concrete English keywords), sfxQuery (2-3 English sound effect keywords for Openverse CC0 audio when the scene describes a clear sound like "truck engine", "rock crash", "rain thunder", "crowd ambience", or "" if no physical sound is implied), visualAltHint (descriptive alt text for blind creators), transition (crossfade|slide-left|slide-right|zoom-reveal|dip-black), motion (zoom-in|zoom-out|pan-left|pan-right), sfxCue (whoosh|chime|impact|riser|pop|sparkle|boing|none), characterMood (curious|excited|surprised|determined|thinking|happy), companionMood (curious|excited|surprised|determined|thinking|happy), speakerRole (host|companion), cameraShot (wide|medium|close-up|two-shot), settingTheme (sky|city|forest|space|studio|library|neon-lab|ancient-street), propIcon (lightbulb|rocket|coin|book|mic|trophy|clock|shield|chart).',
   ].join('\n');
 
   const langRule =
     opts.targetLang === 'Auto'
-      ? 'Match the language of the input strictly (Urdu Nastaliq script for Urdu input, English for English input).'
-      : `Write scene narrationText, sceneTitle, calloutText, videoTitle, and youtubeDescription in ${opts.targetLang}. Keep visualQuery strictly in English.`;
+      ? 'Match the language of the input strictly (Urdu Nastaliq script for Urdu input, Roman Urdu Latin script for Roman Urdu input, English for English input).'
+      : opts.targetLang === 'Roman Urdu'
+        ? 'Write scene narrationText, sceneTitle, calloutText, videoTitle, and youtubeDescription in natural conversational Roman Urdu using the Latin alphabet (e.g., "Assalam-o-Alaikum dosto, aaj hum Karakoram Highway ki kahani dekhenge..."). Keep visualQuery and sfxQuery strictly in English.'
+        : `Write scene narrationText, sceneTitle, calloutText, videoTitle, and youtubeDescription in ${opts.targetLang}. Keep visualQuery and sfxQuery strictly in English.`;
 
   const prompt =
     opts.mode === 'script'
       ? `Split and structure ONLY this user script into ${opts.sceneCount} fast-paced ${isDialogue ? '2-character animated dialogue (alternating host and companion speakerRole)' : isCartoon ? 'animated cartoon story' : 'documentary'} scenes while preserving the user's exact facts and argument. Style: ${opts.styleHint}. ${langRule}\n\nScript:\n${opts.scriptText}`
       : isDialogue
-        ? `Write a snappy ${opts.sceneCount}-scene 2-character animated cartoon dialogue strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Alternate speakerRole naturally between "host" and "companion". Open Scene 1 with a bold 3-second hook, keep turns punchy (22-48 words), vary cameraShot (two-shot, close-up, medium, wide), and match characterMood, companionMood, settingTheme, and propIcon.`
+        ? `Write a snappy ${opts.sceneCount}-scene 2-character animated cartoon dialogue strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Alternate speakerRole naturally between "host" and "companion". Open Scene 1 with a bold 3-second hook, keep turns punchy (22-48 words), vary cameraShot (two-shot, close-up, medium, wide), and match characterMood, companionMood, settingTheme, propIcon, and sfxQuery.`
         : isCartoon
-          ? `Write a high-retention ${opts.sceneCount}-scene animated cartoon story/explainer strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Open Scene 1 with an irresistible 3-second curiosity hook, keep each beat punchy (28-55 words), vary cameraShot, and match characterMood, settingTheme, and propIcon.`
-          : `Write an absorbing, factual ${opts.sceneCount}-scene documentary script strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Open Scene 1 with a strong hook directly on the topic; keep each scene tight (35-65 words).`;
+          ? `Write a high-retention ${opts.sceneCount}-scene animated cartoon story/explainer strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Open Scene 1 with an irresistible 3-second curiosity hook, keep each beat punchy (28-55 words), vary cameraShot, and match characterMood, settingTheme, propIcon, and sfxQuery.`
+          : `Write an absorbing, factual ${opts.sceneCount}-scene documentary script strictly focused on "${opts.topic}". Style: ${opts.styleHint}. ${langRule} Open Scene 1 with a strong hook directly on the topic; keep each scene tight (35-65 words) and fill sfxQuery when a physical sound occurs.`;
 
   const schema = {
     type: 'OBJECT',
@@ -301,6 +422,7 @@ async function fetchDirectByokStoryboard(opts: {
             calloutText: { type: 'STRING' },
             narrationText: { type: 'STRING' },
             visualQuery: { type: 'STRING' },
+            sfxQuery: { type: 'STRING' },
             visualAltHint: { type: 'STRING' },
             transition: { type: 'STRING' },
             motion: { type: 'STRING' },
@@ -317,6 +439,7 @@ async function fetchDirectByokStoryboard(opts: {
             'calloutText',
             'narrationText',
             'visualQuery',
+            'sfxQuery',
             'visualAltHint',
             'transition',
             'motion',
@@ -985,6 +1108,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
   const transitionModeSel = document.getElementById('autoTransitionMode') as HTMLSelectElement | null;
   const aspectSel = document.getElementById('autoAspectSelect') as HTMLSelectElement | null;
+  const useThreeJsWorldChk = document.getElementById('autoUseThreeJsWorld') as HTMLInputElement | null;
+  const useFfmpegMasterChk = document.getElementById('autoUseFfmpegMaster') as HTMLInputElement | null;
   const includeStockVideoChk = document.getElementById('autoIncludeStockVideo') as HTMLInputElement | null;
   const showIntroCardChk = document.getElementById('autoShowIntroCard') as HTMLInputElement | null;
   const showOutroCardChk = document.getElementById('autoShowOutroCard') as HTMLInputElement | null;
@@ -992,6 +1117,22 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   const kineticCaptionsChk = document.getElementById('autoKineticCaptions') as HTMLInputElement | null;
   const showLowerThirdsChk = document.getElementById('autoShowLowerThirds') as HTMLInputElement | null;
   const chimeEnabledChk = document.getElementById('autoChimeEnabled') as HTMLInputElement | null;
+
+  const show10IdeasBtn = document.getElementById('autoShow10IdeasBtn') as HTMLButtonElement | null;
+  const close10IdeasBtn = document.getElementById('autoClose10IdeasBtn') as HTMLButtonElement | null;
+  const panel10Ideas = document.getElementById('auto10IdeasPanel');
+  const list10Ideas = document.getElementById('auto10IdeasList');
+  const scriptPacingHint = document.getElementById('autoScriptPacingHint');
+  const contactSheetBtn = document.getElementById('autoContactSheetBtn') as HTMLButtonElement | null;
+  const closeContactSheetBtn = document.getElementById('autoCloseContactSheetBtn') as HTMLButtonElement | null;
+  const contactSheetModal = document.getElementById('autoContactSheetModal');
+  const contactSheetGrid = document.getElementById('autoContactSheetGrid');
+
+  const runPythonPaceBtn = document.getElementById('autoRunPythonPaceBtn') as HTMLButtonElement | null;
+  const viewStoryTsBtn = document.getElementById('autoViewStoryTsBtn') as HTMLButtonElement | null;
+  const dlStoryTsBtn = document.getElementById('autoDlStoryTsBtn') as HTMLButtonElement | null;
+  const pythonOutputEl = document.getElementById('autoPythonOutput');
+  const storyTsPreviewEl = document.getElementById('autoStoryTsPreview');
 
   const buildVideoBtn = document.getElementById('autoBuildVideoBtn') as HTMLButtonElement | null;
   const cancelVideoBtn = document.getElementById('autoCancelVideoBtn') as HTMLButtonElement | null;
@@ -1057,9 +1198,10 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       }
       if (autoOrStatus) {
         autoOrStatus.textContent = val
-          ? 'OpenRouter key saved locally in browser. Active automatically if Gemini hits high demand.'
+          ? 'OpenRouter key saved locally in browser. Unlimited Mode (up to 20 scenes) & 503 fallback active.'
           : 'OpenRouter key cleared.';
       }
+      void refreshQuota();
     });
   }
   if (autoOrVisBtn && autoOrInp) {
@@ -1079,6 +1221,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         // Ignore
       }
       if (autoOrStatus) autoOrStatus.textContent = 'OpenRouter key removed from browser storage.';
+      void refreshQuota();
     };
   }
 
@@ -1174,6 +1317,14 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   ];
 
   let scenesState: AutomationSceneState[] = [];
+  const sfxBufferCache = new Map<string, AudioBuffer>();
+  let lastTimelineForStory: Array<{
+    id: string;
+    startSec: number;
+    endSec: number;
+    speechStartSec: number;
+    speechEndSec: number;
+  }> = [];
   let maxAllowedScenes = 8;
   let customAudioBuffer: AudioBuffer | null = null;
   let selectedStockAudio: StockCandidate | null = null;
@@ -1228,6 +1379,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     sfxVol: string;
     transitionMode: string;
     aspect: string;
+    useThreeJsWorld?: boolean;
+    useFfmpegMaster?: boolean;
     includeStockVideo: boolean;
     showIntroCard: boolean;
     showOutroCard: boolean;
@@ -1264,6 +1417,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         sfxVol: sfxVolSel?.value || '0.75',
         transitionMode: transitionModeSel?.value || '__auto__',
         aspect: aspectSel?.value || '9:16',
+        useThreeJsWorld: useThreeJsWorldChk ? useThreeJsWorldChk.checked : true,
+        useFfmpegMaster: useFfmpegMasterChk ? useFfmpegMasterChk.checked : true,
         includeStockVideo: includeStockVideoChk ? includeStockVideoChk.checked : true,
         showIntroCard: showIntroCardChk ? showIntroCardChk.checked : true,
         showOutroCard: showOutroCardChk ? showOutroCardChk.checked : true,
@@ -1340,10 +1495,13 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
   const refreshQuota = async () => {
     if (!quotaTextEl) return;
-    if (hooks.isByokActive()) {
+    const hasOrKey = Boolean(getActiveOpenrouterKey());
+    if (hooks.isByokActive() || hasOrKey) {
       maxAllowedScenes = 20;
       syncSceneCountOptions(20);
-      quotaTextEl.textContent = 'Unlimited Mode active (using your browser-saved Gemini API key; up to 20 scenes).';
+      quotaTextEl.textContent = hooks.isByokActive()
+        ? 'Unlimited Mode active (using your browser-saved Gemini API key; up to 20 scenes).'
+        : 'Unlimited Mode active (using your browser-saved OpenRouter backup key; up to 20 scenes).';
       return;
     }
     try {
@@ -1384,7 +1542,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     renderScenes();
     try {
       const token = await user.getIdToken();
-      const aspectVal = aspectSel?.value || '16:9';
+      const aspectVal = aspectSel?.value || '9:16';
       const orientation =
         aspectVal === '9:16' ? 'portrait' : aspectVal === '1:1' ? 'square' : 'landscape';
       const incVid = includeStockVideoChk?.checked && getSelectedVisualMode() === 'documentary' ? '1' : '0';
@@ -1428,6 +1586,117 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         renderScenes();
       }
     }
+  };
+
+  const fetchStrictCc0AudioCandidate = async (
+    rawQuery: string,
+    signal?: AbortSignal
+  ): Promise<StockCandidate | null> => {
+    const q = rawQuery.trim();
+    if (q.length < 2) return null;
+    try {
+      const token = await user.getIdToken();
+      const res = await fetch(
+        `/api/stock-search?type=audio&strictCc0=1&q=${encodeURIComponent(q)}`,
+        {
+          signal,
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      if (!res.ok) return null;
+      const data = (await res.json()) as { items?: StockCandidate[] };
+      const picked = data.items?.find((it) => it.proxyMediaUrl || it.mediaUrl) || null;
+      if (picked && !sfxBufferCache.has(picked.proxyMediaUrl || picked.mediaUrl)) {
+        try {
+          const audioRes = await fetch(picked.proxyMediaUrl || picked.mediaUrl, { signal });
+          if (audioRes.ok) {
+            const blob = await audioRes.blob();
+            const buf = await decodeAudioBlob(blob);
+            sfxBufferCache.set(picked.proxyMediaUrl || picked.mediaUrl, buf);
+          }
+        } catch {
+          // Non-fatal: procedural SFX remains active
+        }
+      }
+      return picked;
+    } catch {
+      return null;
+    }
+  };
+
+  const searchCc0SfxForScene = async (sceneId: string, rawQuery: string, signal?: AbortSignal) => {
+    const target = scenesState.find((s) => s.id === sceneId);
+    if (!target) return;
+    const effectiveQ =
+      rawQuery.trim() ||
+      extractSfxKeywordLocally(`${target.sceneTitle} ${target.narrationText} ${target.visualQuery}`).query;
+    if (!effectiveQ) {
+      target.matchedSfxCandidate = null;
+      renderScenes();
+      announceMilestone(`No physical SFX query set for this scene; procedural sound effect remains active.`);
+      return;
+    }
+    target.sfxQuery = effectiveQ;
+    const cand = await fetchStrictCc0AudioCandidate(effectiveQ, signal);
+    target.matchedSfxCandidate = cand;
+    renderScenes();
+    scheduleDraftSave();
+    announceMilestone(
+      cand
+        ? `Matched Openverse CC0 SFX "${cand.title}" (${cand.license}) for "${effectiveQ}".`
+        : `No CC0 audio found on Openverse for "${effectiveQ}" — built-in procedural SFX remains ready.`
+    );
+  };
+
+  const matchOpenverseCc0SfxForScenes = async (
+    scenes: AutomationSceneState[],
+    signal?: AbortSignal
+  ): Promise<number> => {
+    const queryToCand = new Map<string, StockCandidate | null>();
+    const uniqueQueries: string[] = [];
+
+    for (const sc of scenes) {
+      if (!sc.sfxQuery?.trim()) {
+        const autoQ = extractSfxKeywordLocally(
+          `${sc.sceneTitle} ${sc.narrationText} ${sc.visualQuery}`
+        ).query;
+        if (autoQ) sc.sfxQuery = autoQ;
+      }
+      const key = (sc.sfxQuery || '').trim().toLowerCase();
+      if (key && !sc.matchedSfxCandidate && !uniqueQueries.includes(key) && uniqueQueries.length < 8) {
+        uniqueQueries.push(key);
+      }
+    }
+
+    for (const q of uniqueQueries) {
+      if (signal?.aborted) break;
+      const cand = await fetchStrictCc0AudioCandidate(q, signal);
+      queryToCand.set(q, cand);
+    }
+
+    let matched = 0;
+    for (const sc of scenes) {
+      const key = (sc.sfxQuery || '').trim().toLowerCase();
+      if (!sc.matchedSfxCandidate && key && queryToCand.has(key)) {
+        sc.matchedSfxCandidate = queryToCand.get(key) || null;
+      }
+      if (sc.matchedSfxCandidate) {
+        const url = sc.matchedSfxCandidate.proxyMediaUrl || sc.matchedSfxCandidate.mediaUrl;
+        if (url && !sfxBufferCache.has(url)) {
+          try {
+            const res = await fetch(url, { signal });
+            if (res.ok) {
+              const buf = await decodeAudioBlob(await res.blob());
+              sfxBufferCache.set(url, buf);
+            }
+          } catch {
+            // Keep procedural fallback
+          }
+        }
+        matched++;
+      }
+    }
+    return matched;
   };
 
   const renderScenes = () => {
@@ -1526,6 +1795,16 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
               <div>
                 <label for="sc-sfx-${sc.id}">Sound effect on entry</label>
                 <select id="sc-sfx-${sc.id}" data-field="sfxCue">
+                  <option value="bleat" ${sc.sfxCue === 'bleat' ? 'selected' : ''}>Bakra Bleat (Mee-aa-nh)</option>
+                  <option value="pot-clang" ${sc.sfxCue === 'pot-clang' ? 'selected' : ''}>Lota Clang / Metal Clink</option>
+                  <option value="splash" ${sc.sfxCue === 'splash' ? 'selected' : ''}>Water Splash</option>
+                  <option value="wood-hit" ${sc.sfxCue === 'wood-hit' ? 'selected' : ''}>Laathi / Wood Strike</option>
+                  <option value="snap" ${sc.sfxCue === 'snap' ? 'selected' : ''}>Rope Snap</option>
+                  <option value="door-bell" ${sc.sfxCue === 'door-bell' ? 'selected' : ''}>Mohalla Bell / Knock</option>
+                  <option value="crowd-gasp" ${sc.sfxCue === 'crowd-gasp' ? 'selected' : ''}>Crowd Gasp / Behas</option>
+                  <option value="crash" ${sc.sfxCue === 'crash' ? 'selected' : ''}>Comic Crash</option>
+                  <option value="thunk" ${sc.sfxCue === 'thunk' ? 'selected' : ''}>Heavy Thunk</option>
+                  <option value="clink" ${sc.sfxCue === 'clink' ? 'selected' : ''}>Chai Cup Clink</option>
                   <option value="whoosh" ${sc.sfxCue === 'whoosh' ? 'selected' : ''}>Soft Whoosh</option>
                   <option value="pop" ${sc.sfxCue === 'pop' ? 'selected' : ''}>Cartoon Comic Pop</option>
                   <option value="sparkle" ${sc.sfxCue === 'sparkle' ? 'selected' : ''}>Magic Sparkle</option>
@@ -1534,6 +1813,33 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
                   <option value="impact" ${sc.sfxCue === 'impact' ? 'selected' : ''}>Cinematic Hit</option>
                   <option value="riser" ${sc.sfxCue === 'riser' ? 'selected' : ''}>Suspense Riser</option>
                   <option value="none" ${sc.sfxCue === 'none' ? 'selected' : ''}>No SFX</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="row">
+              <div>
+                <label for="sc-ctype-${sc.id}">Host Character Archetype</label>
+                <select id="sc-ctype-${sc.id}" data-field="characterType">
+                  <option value="auto" ${(!sc.characterType || sc.characterType === 'auto') ? 'selected' : ''}>Auto (Detect from Script)</option>
+                  <option value="bakra-sultan" ${sc.characterType === 'bakra-sultan' ? 'selected' : ''}>Sultan (4-Legged Horned Bakra)</option>
+                  <option value="chacha-bashir" ${sc.characterType === 'chacha-bashir' ? 'selected' : ''}>Chacha Bashir (Topi, Kurta Dhoti)</option>
+                  <option value="dadi-elder" ${sc.characterType === 'dadi-elder' ? 'selected' : ''}>Dadi (Dupatta, Glasses &amp; Laathi)</option>
+                  <option value="dhaba-wala" ${sc.characterType === 'dhaba-wala' ? 'selected' : ''}>Dhaba Wala (Apron &amp; Towel)</option>
+                  <option value="student-learner" ${sc.characterType === 'student-learner' ? 'selected' : ''}>Student / Youth</option>
+                  <option value="host-90s" ${sc.characterType === 'host-90s' ? 'selected' : ''}>90s Mentor Host</option>
+                </select>
+              </div>
+              <div>
+                <label for="sc-c2type-${sc.id}">Companion Character Archetype</label>
+                <select id="sc-c2type-${sc.id}" data-field="companionType">
+                  <option value="auto" ${(!sc.companionType || sc.companionType === 'auto') ? 'selected' : ''}>Auto (Detect from Script)</option>
+                  <option value="chacha-bashir" ${sc.companionType === 'chacha-bashir' ? 'selected' : ''}>Chacha Bashir (Topi, Kurta Dhoti)</option>
+                  <option value="dadi-elder" ${sc.companionType === 'dadi-elder' ? 'selected' : ''}>Dadi (Dupatta &amp; Glasses)</option>
+                  <option value="bakra-sultan" ${sc.companionType === 'bakra-sultan' ? 'selected' : ''}>Sultan (4-Legged Bakra)</option>
+                  <option value="dhaba-wala" ${sc.companionType === 'dhaba-wala' ? 'selected' : ''}>Dhaba Wala (Apron &amp; Towel)</option>
+                  <option value="student-learner" ${sc.companionType === 'student-learner' ? 'selected' : ''}>Student / Learner</option>
+                  <option value="companion-curious" ${sc.companionType === 'companion-curious' ? 'selected' : ''}>Curious Companion</option>
                 </select>
               </div>
             </div>
@@ -1583,6 +1889,13 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
               <div>
                 <label for="sc-world-${sc.id}">Cartoon backdrop world</label>
                 <select id="sc-world-${sc.id}" data-field="settingTheme">
+                  <option value="ghar-ka-aangan" ${sc.settingTheme === 'ghar-ka-aangan' ? 'selected' : ''}>Ghar Ka Aangan (Mud &amp; Brick Courtyard)</option>
+                  <option value="gali-mohalla" ${sc.settingTheme === 'gali-mohalla' ? 'selected' : ''}>Gali Mohalla (Narrow Street &amp; Balconies)</option>
+                  <option value="bazaar" ${sc.settingTheme === 'bazaar' ? 'selected' : ''}>Bazaar (Desi Market &amp; Signs)</option>
+                  <option value="chai-dhaba" ${sc.settingTheme === 'chai-dhaba' ? 'selected' : ''}>Chai Dhaba (Roadside Stalls &amp; Trees)</option>
+                  <option value="bistar-kamra" ${sc.settingTheme === 'bistar-kamra' ? 'selected' : ''}>Bistar Kamra (Bedroom &amp; Charpai)</option>
+                  <option value="highway-kkh" ${sc.settingTheme === 'highway-kkh' ? 'selected' : ''}>Karakoram Highway (Mountain Peaks)</option>
+                  <option value="field-dehaat" ${sc.settingTheme === 'field-dehaat' ? 'selected' : ''}>Dehaat (Green Fields)</option>
                   <option value="studio" ${(sc.settingTheme || 'studio') === 'studio' ? 'selected' : ''}>Studio Desk</option>
                   <option value="neon-lab" ${sc.settingTheme === 'neon-lab' ? 'selected' : ''}>Neon Future Lab</option>
                   <option value="ancient-street" ${sc.settingTheme === 'ancient-street' ? 'selected' : ''}>Lantern Heritage Street</option>
@@ -1596,6 +1909,15 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
               <div>
                 <label for="sc-prop-${sc.id}">Animated floating prop</label>
                 <select id="sc-prop-${sc.id}" data-field="propIcon">
+                  <option value="lota" ${sc.propIcon === 'lota' ? 'selected' : ''}>Desi Lota (Brass/Steel Wash Pot)</option>
+                  <option value="chai-cup" ${sc.propIcon === 'chai-cup' ? 'selected' : ''}>Chai Cup &amp; Kettle</option>
+                  <option value="laathi" ${sc.propIcon === 'laathi' ? 'selected' : ''}>Laathi (Walking Stick)</option>
+                  <option value="rassi" ${sc.propIcon === 'rassi' ? 'selected' : ''}>Rassi (Coiled Rope)</option>
+                  <option value="charpai" ${sc.propIcon === 'charpai' ? 'selected' : ''}>Charpai (Desi Woven Bed)</option>
+                  <option value="truck-art" ${sc.propIcon === 'truck-art' ? 'selected' : ''}>Truck Art (Decorated Truck)</option>
+                  <option value="cricket-bat" ${sc.propIcon === 'cricket-bat' ? 'selected' : ''}>Cricket Bat &amp; Tape Ball</option>
+                  <option value="biryani-plate" ${sc.propIcon === 'biryani-plate' ? 'selected' : ''}>Biryani Plate</option>
+                  <option value="grass-tuft" ${sc.propIcon === 'grass-tuft' ? 'selected' : ''}>Taza Ghaas (Fresh Grass)</option>
                   <option value="lightbulb" ${(sc.propIcon || 'lightbulb') === 'lightbulb' ? 'selected' : ''}>Idea Bulb</option>
                   <option value="rocket" ${sc.propIcon === 'rocket' ? 'selected' : ''}>Rocket</option>
                   <option value="coin" ${sc.propIcon === 'coin' ? 'selected' : ''}>Gold Coin</option>
@@ -1616,6 +1938,22 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
               </div>
               <button type="button" class="sec" data-action="search-visuals" aria-label="Search alternative stock photos for Scene ${idx + 1}">Swap Photo</button>
             </div>
+            <div class="auto-search-row">
+              <div style="flex:1 1 220px">
+                <label for="sc-sfxq-${sc.id}">Openverse CC0 Sound Effect keywords (0% copyright)</label>
+                <input id="sc-sfxq-${sc.id}" type="text" maxlength="80" data-field="sfxQuery" value="${esc(sc.sfxQuery || '')}" placeholder="e.g. truck engine, rock crash, rain thunder">
+              </div>
+              <button type="button" class="sec" data-action="search-sfx" aria-label="Search Openverse CC0 sound effect for Scene ${idx + 1}">Search CC0 SFX</button>
+            </div>
+            <p class="auto-sfx-badge" aria-live="polite">
+              ${
+                sc.matchedSfxCandidate
+                  ? `CC0 SFX Attached: "${esc(sc.matchedSfxCandidate.title)}" (${esc(sc.matchedSfxCandidate.license)} · ${esc(sc.matchedSfxCandidate.source)})`
+                  : sc.sfxQuery
+                    ? `SFX Cue Queued: "${esc(sc.sfxQuery)}" (auto-matches Openverse CC0 on build)`
+                    : 'Procedural studio SFX cue active'
+              }
+            </p>
             ${candButtonsHtml}
           </div>
         </div>
@@ -1629,15 +1967,19 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
           else if (field === 'calloutText') sc.calloutText = el.value;
           else if (field === 'narrationText') sc.narrationText = el.value;
           else if (field === 'visualQuery') sc.visualQuery = el.value;
-          else if (field === 'transition') sc.transition = el.value as SceneTransition;
+          else if (field === 'sfxQuery') {
+            sc.sfxQuery = el.value;
+            sc.matchedSfxCandidate = null;
+          } else if (field === 'transition') sc.transition = el.value as SceneTransition;
           else if (field === 'motion') sc.motion = el.value as SceneMotion;
           else if (field === 'sfxCue') sc.sfxCue = el.value as SfxCue;
           else if (field === 'speakerRole') sc.speakerRole = el.value === 'companion' ? 'companion' : 'host';
           else if (field === 'cameraShot') sc.cameraShot = el.value;
           else if (field === 'characterMood') sc.characterMood = el.value;
-          else if (field === 'companionMood') sc.companionMood = el.value;
           else if (field === 'settingTheme') sc.settingTheme = el.value;
           else if (field === 'propIcon') sc.propIcon = el.value;
+          else if (field === 'characterType') sc.characterType = el.value;
+          else if (field === 'companionType') sc.companionType = el.value;
           scheduleDraftSave();
         });
       });
@@ -1669,6 +2011,15 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         } else if (action === 'search-visuals') {
           await searchStockForScene(sc.id, sc.visualQuery);
           announceMilestone(`Updated stock visual options for Scene ${idx + 1}.`);
+        } else if (action === 'search-sfx') {
+          btn.disabled = true;
+          btn.textContent = 'Searching…';
+          try {
+            await searchCc0SfxForScene(sc.id, sc.sfxQuery || '');
+          } finally {
+            btn.disabled = false;
+            btn.textContent = 'Search CC0 SFX';
+          }
         } else if (action === 'pick-cand') {
           const candIdx = Number(btn.dataset.candIdx);
           if (Number.isFinite(candIdx) && sc.candidates[candIdx]) {
@@ -1728,16 +2079,12 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     });
   };
 
-  presetsBar?.addEventListener('click', (ev) => {
-    if (isBusy) return;
-    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-preset]');
-    if (!btn) return;
-    const key = btn.dataset.preset || '';
+  const applyPresetByKey = (key: string) => {
     const preset = AUTOMATION_PRESETS[key];
     if (!preset) return;
 
-    presetsBar.querySelectorAll<HTMLButtonElement>('button[data-preset]').forEach((b) => {
-      b.setAttribute('aria-pressed', String(b === btn));
+    presetsBar?.querySelectorAll<HTMLButtonElement>('button[data-preset]').forEach((b) => {
+      b.setAttribute('aria-pressed', String(b.dataset.preset === key));
     });
 
     if (visualModeSel) visualModeSel.value = preset.visualMode;
@@ -1766,6 +2113,207 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     if (planStatus) planStatus.textContent = note;
     announceMilestone(note);
     scheduleDraftSave();
+  };
+
+  presetsBar?.addEventListener('click', (ev) => {
+    if (isBusy) return;
+    const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('button[data-preset]');
+    if (!btn) return;
+    const key = btn.dataset.preset || '';
+    applyPresetByKey(key);
+  });
+
+  // 10 Authentic Pakistani Story Ideas (Roman Urdu)
+  if (list10Ideas && !list10Ideas.children.length) {
+    PAKISTANI_VIRAL_IDEAS.forEach((idea) => {
+      const li = document.createElement('li');
+      li.style.cssText =
+        'background:rgba(15,23,42,0.85); border:1px solid rgba(245,158,11,0.25); border-radius:8px; padding:8px; display:flex; flex-direction:column; justify-content:space-between;';
+      li.innerHTML = `
+        <div>
+          <button type="button" class="sec" style="width:100%; text-align:left; font-weight:bold; color:#fde68a; font-size:13px; margin-bottom:4px; padding:6px 10px; border-color:rgba(245,158,11,0.4);" aria-label="Load story idea: ${esc(idea.title)}">
+            ${esc(idea.title)}
+          </button>
+          <p style="font-size:12px; color:#cbd5e1; margin:0 0 6px 0; line-height:1.35;">${esc(idea.desc)}</p>
+        </div>
+        <div style="font-size:11px; color:#94a3b8; display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+          <span style="background:rgba(255,255,255,0.06); padding:2px 6px; border-radius:4px;">🎭 ${esc(idea.character)}</span>
+          <span style="background:rgba(255,255,255,0.06); padding:2px 6px; border-radius:4px;">🏺 ${esc(idea.prop)}</span>
+          <span style="background:rgba(255,255,255,0.06); padding:2px 6px; border-radius:4px;">🏞️ ${esc(idea.setting)}</span>
+        </div>
+      `;
+      const btn = li.querySelector('button');
+      btn?.addEventListener('click', () => {
+        if (topicInput) topicInput.value = idea.topic;
+        if (modeSel) {
+          modeSel.value = 'topic';
+          if (topicWrap) topicWrap.hidden = false;
+          if (scriptWrap) scriptWrap.hidden = true;
+        }
+        if (langSel) langSel.value = 'Roman Urdu';
+        if (visualModeSel) visualModeSel.value = 'cartoon-dialogue';
+        applyPresetByKey('cartoon_dialogue_shorts');
+        if (panel10Ideas) panel10Ideas.hidden = true;
+        const msg = `Pakistani Idea loaded: ${idea.title}. Topic set and 2-Character Cartoon Shorts 9:16 ready.`;
+        if (planStatus) planStatus.textContent = msg;
+        announceMilestone(msg);
+      });
+      list10Ideas.appendChild(li);
+    });
+  }
+
+  show10IdeasBtn?.addEventListener('click', () => {
+    if (panel10Ideas) {
+      panel10Ideas.hidden = !panel10Ideas.hidden;
+      if (!panel10Ideas.hidden) {
+        announceMilestone('10 Viral Pakistani Ideas list opened. Choose an idea to auto-fill topic, characters, and props.');
+      }
+    }
+  });
+
+  close10IdeasBtn?.addEventListener('click', () => {
+    if (panel10Ideas) panel10Ideas.hidden = true;
+  });
+
+  // Word count & pacing calculator at natural 3.7 words/second
+  scriptInput?.addEventListener('input', () => {
+    const raw = (scriptInput.value || '').trim();
+    const words = (raw.match(/\S+/g) || []).length;
+    const estSec = Math.round(words / 3.7);
+    if (scriptPacingHint) {
+      scriptPacingHint.textContent = `Pacing standard: ${words} words · ~${estSec}s at natural 3.7 words/sec (20s = 75 words, 30s = 110 words, 60s = 220 words).`;
+    }
+  });
+
+  const getMockOrDraftScenes = (): AutomationSceneState[] => {
+    const topic = topicInput?.value.trim() || 'Pakistani Heritage & Desi Kahani';
+    return [
+      {
+        id: makeSceneId(),
+        sceneTitle: 'Chapter 1: Aaghaz',
+        calloutText: 'Shuruat',
+        narrationText: `${topic} ki shuruat aangan aur mohallay se hoti hai.`,
+        visualQuery: 'pakistan street heritage',
+        visualAltHint: `${topic} aangan backdrop`,
+        transition: 'crossfade',
+        motion: 'zoom-in',
+        sfxCue: 'whoosh',
+        speakerRole: 'host',
+        cameraShot: 'wide',
+        characterMood: 'curious',
+        companionMood: 'excited',
+        settingTheme: detectScriptSetting(topic),
+        propIcon: detectScriptProp(topic),
+        characterType: detectScriptCharacter(topic, 'host'),
+        companionType: detectScriptCharacter(topic, 'companion'),
+        candidates: [],
+        selectedCandidateIdx: 0,
+        searching: false,
+      },
+      {
+        id: makeSceneId(),
+        sceneTitle: 'Chapter 2: Asal Baat',
+        calloutText: 'Dilchasp Nukta',
+        narrationText: `Yahan kahani me anokha morr aata hai jab haqeeqat samnay aati hai.`,
+        visualQuery: 'pakistan market',
+        visualAltHint: `${topic} market scene`,
+        transition: 'crossfade',
+        motion: 'zoom-in',
+        sfxCue: 'pop',
+        speakerRole: 'companion',
+        cameraShot: 'medium',
+        characterMood: 'surprised',
+        companionMood: 'thinking',
+        settingTheme: detectScriptSetting(topic),
+        propIcon: detectScriptProp(topic),
+        characterType: detectScriptCharacter(topic, 'host'),
+        companionType: detectScriptCharacter(topic, 'companion'),
+        candidates: [],
+        selectedCandidateIdx: 0,
+        searching: false,
+      },
+    ];
+  };
+
+  // Contact Sheet / Stills Review (Visual Proof Before Render)
+  contactSheetBtn?.addEventListener('click', async () => {
+    if (!contactSheetModal || !contactSheetGrid) return;
+    const sources = scenesState.length ? scenesState : getMockOrDraftScenes();
+    if (!sources.length) {
+      announceMilestone('Pehele Topic ya Script darj karein taake Contact Sheet ban sakay.');
+      if (planErr) planErr.textContent = 'Enter a topic or generate storyboard first to inspect contact sheet.';
+      return;
+    }
+    contactSheetModal.hidden = false;
+    contactSheetGrid.innerHTML = '<p class="hint">Generating 2.5D contact sheet stills across all scenes...</p>';
+    announceMilestone('Generating visual contact sheet stills for verification...');
+
+    try {
+      const renderLike: AutoRenderScene[] = sources.map((sc, idx) => ({
+        id: sc.id,
+        sceneTitle: sc.sceneTitle,
+        calloutText: sc.calloutText,
+        narrationText: sc.narrationText,
+        startSec: idx * 5,
+        endSec: (idx + 1) * 5,
+        speechStartSec: idx * 5 + 0.2,
+        speechEndSec: (idx + 1) * 5 - 0.4,
+        transition: sc.transition,
+        motion: sc.motion,
+        sfxCue: sc.sfxCue,
+        sfxQuery: sc.sfxQuery,
+        characterType: sc.characterType || detectScriptCharacter(sc.narrationText, sc.speakerRole || 'host'),
+        companionType: sc.companionType || detectScriptCharacter(sc.narrationText, 'companion'),
+        speakerRole: sc.speakerRole || 'host',
+        cameraShot: sc.cameraShot || 'two-shot',
+        characterMood: sc.characterMood || 'curious',
+        companionMood: sc.companionMood || 'excited',
+        settingTheme: sc.settingTheme || detectScriptSetting(sc.narrationText),
+        propIcon: sc.propIcon || detectScriptProp(sc.narrationText),
+      }));
+
+      const visualMode = getSelectedVisualMode();
+      const session = createThreeWorldSession(360, 640, visualMode);
+      contactSheetGrid.innerHTML = '';
+
+      for (let i = 0; i < renderLike.length; i++) {
+        const sc = renderLike[i];
+        const canvas = document.createElement('canvas');
+        canvas.width = 360;
+        canvas.height = 640;
+        const ctx = canvas.getContext('2d');
+        if (session && ctx) {
+          session.renderFrame(i * 5 + 1.2, sc, 0.45, 0.5, visualMode === 'cartoon-dialogue', ctx, 360, 640);
+        }
+        const imgUrl = canvas.toDataURL('image/jpeg', 0.85);
+
+        const card = document.createElement('div');
+        card.style.cssText =
+          'background:rgba(15,23,42,0.9); border:1px solid rgba(245,158,11,0.3); border-radius:10px; padding:10px; display:flex; flex-direction:column; gap:6px;';
+        card.innerHTML = `
+          <img src="${imgUrl}" alt="Scene ${i + 1} 3D Still: ${esc(sc.sceneTitle)}" style="width:100%; height:auto; border-radius:6px; aspect-ratio:9/16; object-fit:cover; border:1px solid rgba(255,255,255,0.1);">
+          <strong style="color:#fbbf24; font-size:13px;">Scene ${i + 1}: ${esc(sc.sceneTitle)}</strong>
+          <div style="font-size:11px; color:#cbd5e1; display:flex; flex-direction:column; gap:2px;">
+            <span>🎭 <strong>Character:</strong> ${esc(sc.characterType || 'auto')} (${esc(sc.speakerRole || 'host')})</span>
+            <span>🏺 <strong>Prop:</strong> ${esc(sc.propIcon || 'none')}</span>
+            <span>🏞️ <strong>Setting:</strong> ${esc(sc.settingTheme || 'studio')}</span>
+            <span>📹 <strong>Shot:</strong> ${esc(sc.cameraShot || 'two-shot')}</span>
+            <span>🔊 <strong>SFX Cue:</strong> ${esc(sc.sfxCue || 'none')}</span>
+          </div>
+          <p style="font-size:11px; color:#94a3b8; margin:4px 0 0; line-height:1.3; max-height:48px; overflow:hidden;">${esc(sc.narrationText || 'No narration text')}</p>
+        `;
+        contactSheetGrid.appendChild(card);
+      }
+      session?.dispose();
+      announceMilestone(`Contact Sheet ready! ${renderLike.length} scene stills verified.`);
+    } catch {
+      contactSheetGrid.innerHTML =
+        '<p class="hint err-msg">Could not generate contact sheet stills. Procedural WebGL context might be busy.</p>';
+    }
+  });
+
+  closeContactSheetBtn?.addEventListener('click', () => {
+    if (contactSheetModal) contactSheetModal.hidden = true;
   });
 
   // Check for previously saved local browser draft
@@ -1845,6 +2393,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       if (sfxVolSel && d.sfxVol) sfxVolSel.value = d.sfxVol;
       if (transitionModeSel && d.transitionMode) transitionModeSel.value = d.transitionMode;
       if (aspectSel && d.aspect) aspectSel.value = d.aspect;
+      if (useThreeJsWorldChk && typeof d.useThreeJsWorld === 'boolean') useThreeJsWorldChk.checked = d.useThreeJsWorld;
+      if (useFfmpegMasterChk && typeof d.useFfmpegMaster === 'boolean') useFfmpegMasterChk.checked = d.useFfmpegMaster;
       if (includeStockVideoChk && typeof d.includeStockVideo === 'boolean') includeStockVideoChk.checked = d.includeStockVideo;
       if (showIntroCardChk && typeof d.showIntroCard === 'boolean') showIntroCardChk.checked = d.showIntroCard;
       if (showOutroCardChk && typeof d.showOutroCard === 'boolean') showOutroCardChk.checked = d.showOutroCard;
@@ -1892,6 +2442,8 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     sfxVolSel,
     transitionModeSel,
     aspectSel,
+    useThreeJsWorldChk,
+    useFfmpegMasterChk,
     includeStockVideoChk,
     showIntroCardChk,
     showOutroCardChk,
@@ -2140,12 +2692,17 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         rawRole === 'companion' || (visualMode === 'cartoon-dialogue' && rawRole !== 'host' && idx % 2 === 1)
           ? 'companion'
           : 'host';
+      const detectedSfx = extractSfxKeywordLocally(
+        `${s.sceneTitle || ''} ${s.narrationText || ''} ${s.visualQuery || ''}`
+      ).query;
       return {
         id: makeSceneId(),
         sceneTitle: s.sceneTitle || `Scene ${idx + 1}`,
         calloutText: (s.calloutText || '').slice(0, 60),
         narrationText: s.narrationText || '',
         visualQuery: s.visualQuery || 'nature sky science',
+        sfxQuery: (s.sfxQuery || detectedSfx || '').trim(),
+        matchedSfxCandidate: null,
         visualAltHint: s.visualAltHint || s.sceneTitle || `Scene ${idx + 1}`,
         transition:
           forcedTrans !== '__auto__' ? (forcedTrans as SceneTransition) : plannedTrans,
@@ -2153,6 +2710,16 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
           ? s.motion
           : 'zoom-in') as SceneMotion,
         sfxCue: ([
+          'bleat',
+          'pot-clang',
+          'splash',
+          'wood-hit',
+          'snap',
+          'door-bell',
+          'crowd-gasp',
+          'crash',
+          'thunk',
+          'clink',
           'whoosh',
           'chime',
           'impact',
@@ -2170,8 +2737,10 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         cameraShot: s.cameraShot || (visualMode === 'cartoon-dialogue' ? 'two-shot' : 'medium'),
         characterMood: s.characterMood || 'curious',
         companionMood: s.companionMood || 'excited',
-        settingTheme: s.settingTheme || 'studio',
-        propIcon: s.propIcon || 'lightbulb',
+        settingTheme: s.settingTheme || detectScriptSetting(s.narrationText || s.sceneTitle || validated.topic),
+        propIcon: s.propIcon || detectScriptProp(s.narrationText || s.sceneTitle || validated.topic),
+        characterType: s.characterType || detectScriptCharacter(s.narrationText || s.sceneTitle || validated.topic, speakerRole),
+        companionType: s.companionType || detectScriptCharacter(s.narrationText || s.sceneTitle || validated.topic, 'companion'),
         candidates: [],
         selectedCandidateIdx: 0,
         searching: true,
@@ -2179,33 +2748,40 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     });
 
     setStepState('plan', 'done', `${scenesState.length} scenes`);
-    setStepState('media', 'active', 'Searching…');
+    setStepState('media', 'active', 'Matching…');
     if (renderProgress) renderProgress.value = 18;
     renderScenes();
 
     announceMilestone(
       isCartoonMode
-        ? `Step 2 of 5: Setting up 2.5D animated cartoon worlds & camera rig for ${scenesState.length} scenes…`
-        : `Step 2 of 5: Auto-matching copyright-free Pixabay, Wikimedia, NASA & Openverse visuals for ${scenesState.length} scenes…`
+        ? `Step 1 Complete, Step 2 Shuru — 2.5D worlds, B-roll cutaways & Openverse CC0 SFX match ho rahe hain (${scenesState.length} scenes)...`
+        : `Step 1 Complete, Step 2 Shuru — Wikimedia, NASA, Openverse CC0 visuals & sound effects match ho rahe hain (${scenesState.length} scenes)...`
     );
-    await Promise.all(scenesState.map((sc) => searchStockForScene(sc.id, sc.visualQuery, signal)));
+    const [, matchedSfxCount] = await Promise.all([
+      Promise.all(scenesState.map((sc) => searchStockForScene(sc.id, sc.visualQuery, signal))),
+      matchOpenverseCc0SfxForScenes(scenesState, signal),
+    ]);
 
     if (signal.aborted) {
       setStepState('media', 'error', 'Stopped');
       throw new Error('Video build cancelled.');
     }
 
+    renderScenes();
     const matchedCount = scenesState.filter((s) => s.candidates.length > 0).length;
     setStepState(
       'media',
       'done',
       isCartoonMode
-        ? `${scenesState.length} cartoon beats`
-        : `${matchedCount}/${scenesState.length} matched`
+        ? `${scenesState.length} beats · ${matchedSfxCount} SFX`
+        : `${matchedCount}/${scenesState.length} + ${matchedSfxCount} SFX`
     );
     if (lastStockDiagWarnings.length && planStatus) {
       planStatus.textContent = `Stock API notice (${lastStockDiagWarnings.join('; ')}) — Openverse/Wikimedia/NASA covered remaining scenes.`;
     }
+    announceMilestone(
+      `Step 2 Complete (${matchedCount} visuals, ${matchedSfxCount} Openverse CC0 SFX matched).`
+    );
     persistDraftNow();
   };
 
@@ -2293,7 +2869,12 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
           }
         },
       });
+      // Ensure any queued Openverse CC0 SFX on restored/edited scenes are fetched & decoded before Step 4 mix
+      await matchOpenverseCc0SfxForScenes(validScenes, signal);
       setStepState('voice', 'done', `${validScenes.length} scenes synced`);
+      announceMilestone(
+        `Step 3 Complete, Step 4 Shuru — Broadcast EQ, Openverse CC0 SFX aur auto-ducked music mix ho raha hai...`
+      );
     } catch (err) {
       setStepState('voice', 'error', 'Stopped');
       const rawMsg = err instanceof Error ? err.message : 'Voiceover synthesis failed.';
@@ -2307,7 +2888,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
 
     setStepState('mix', 'active', 'Mastering…');
     if (renderProgress) renderProgress.value = 50;
-    announceMilestone('Step 4 of 5: Mastering broadcast EQ, sound effects & auto-ducked background music…');
+    announceMilestone('Step 4 of 5: Mastering broadcast EQ, Openverse CC0 SFX & auto-ducked background music…');
 
     let mixed: Awaited<ReturnType<typeof mixAutomationAudio>>;
     try {
@@ -2315,15 +2896,20 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         const chosenCand = scItem.candidates[scItem.selectedCandidateIdx];
         const extraImgCands = scItem.candidates.filter((c) => c.type === 'image' && c !== chosenCand);
         const audioItem = perSceneAudio[i] || { pcmBytes: createSilentPcm(24000, 1.0), sampleRate: 24000 };
+        const sfxUrl = scItem.matchedSfxCandidate?.proxyMediaUrl || scItem.matchedSfxCandidate?.mediaUrl || '';
+        const sfxAudioBuffer = sfxUrl ? sfxBufferCache.get(sfxUrl) || null : null;
         return {
           pcmBytes: audioItem.pcmBytes,
           sampleRate: audioItem.sampleRate,
           pauseAfterSec: i === validScenes.length - 1 ? 0.6 : 0.42,
           sfxCue: scItem.sfxCue,
+          sfxQuery: scItem.sfxQuery,
+          sfxAudioBuffer,
           hasCallout: showLt && scItem.calloutText.trim().length > 0,
-          hasSecondaryCutaway: !isCartoonMode && extraImgCands.length > 0,
+          hasSecondaryCutaway: extraImgCands.length > 0,
           hasSpeakerSwitch:
             visualMode === 'cartoon-dialogue' && i > 0 && validScenes[i - 1].speakerRole !== scItem.speakerRole,
+          isTwistScene: i === validScenes.length - 2 || i === validScenes.length - 1,
         };
       });
 
@@ -2346,6 +2932,9 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         customMusicBuffer: useCustomBuf,
       });
       setStepState('mix', 'done', `${Math.round(mixed.totalDurationSec)}s Mix`);
+      announceMilestone(
+        `Step 4 Complete, Step 5 Shuru — 2.5D Three.js animation, MP4 aur synced captions render ho rahe hain...`
+      );
     } catch (err) {
       setStepState('mix', 'error', 'Stopped');
       const rawMsg = err instanceof Error ? err.message : 'Audio mastering failed.';
@@ -2363,6 +2952,11 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
           ? 'documentary'
           : 'none'
         : (moodVal as MusicMood);
+
+    lastTimelineForStory = validScenes.map((sc, idx) => ({
+      id: sc.id,
+      ...mixed.timeline[idx],
+    }));
 
     let videoClipsUsed = 0;
     const renderScenesPayload: AutoRenderScene[] = validScenes.map((sc, idx) => {
@@ -2386,6 +2980,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         transition: forcedTrans !== '__auto__' ? (forcedTrans as SceneTransition) : sc.transition,
         motion: sc.motion,
         sfxCue: sc.sfxCue,
+        sfxQuery: sc.sfxQuery,
         videoSourceUrl: isChosenVideo ? chosen.proxyMediaUrl : undefined,
         imageSourceUrl:
           chosen?.type === 'image'
@@ -2397,8 +2992,10 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         cameraShot: sc.cameraShot || (visualMode === 'cartoon-dialogue' ? 'two-shot' : 'medium'),
         characterMood: sc.characterMood || 'curious',
         companionMood: sc.companionMood || 'excited',
-        settingTheme: sc.settingTheme || 'studio',
-        propIcon: sc.propIcon || 'lightbulb',
+        settingTheme: sc.settingTheme || detectScriptSetting(sc.narrationText),
+        propIcon: sc.propIcon || detectScriptProp(sc.narrationText),
+        characterType: sc.characterType || detectScriptCharacter(sc.narrationText, sc.speakerRole || 'host'),
+        companionType: sc.companionType || detectScriptCharacter(sc.narrationText, 'companion'),
       };
     });
 
@@ -2407,6 +3004,31 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       startSec: s.speechStartSec,
       endSec: s.speechEndSec,
     }));
+
+    const attributionMap = new Map<string, string>();
+    validScenes.forEach((sc) => {
+      const vis = sc.candidates[sc.selectedCandidateIdx];
+      if (vis) {
+        attributionMap.set(
+          `vis:${vis.sourceUrl || vis.title}`,
+          `Visual: "${vis.title}" (${vis.license}) · ${vis.source}`
+        );
+      }
+      if (sc.matchedSfxCandidate) {
+        const sfx = sc.matchedSfxCandidate;
+        attributionMap.set(
+          `sfx:${sfx.sourceUrl || sfx.title}`,
+          `SFX: "${sfx.title}" (${sfx.license}) · ${sfx.source}`
+        );
+      }
+    });
+    if (selectedStockAudio) {
+      attributionMap.set(
+        `music:${selectedStockAudio.sourceUrl || selectedStockAudio.title}`,
+        `Music: "${selectedStockAudio.title}" (${selectedStockAudio.license}) · ${selectedStockAudio.source}`
+      );
+    }
+    const attributionLines = Array.from(attributionMap.values());
 
     setStepState('render', 'active', '0%');
     let lastMilestone = -1;
@@ -2423,9 +3045,11 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         showLowerThirds: showLt,
         showIntroTitle: showIntro,
         showOutroCard: showOutro,
+        useThreeWorld: useThreeJsWorldChk ? useThreeJsWorldChk.checked : true,
+        attributionLines,
         signal,
         onProgress: (pct, label) => {
-          const totalPct = 55 + Math.round(pct * 0.45);
+          const totalPct = 55 + Math.round(pct * 0.35);
           if (renderProgress) renderProgress.value = totalPct;
           setStepState('render', 'active', `${pct}%`);
           const bucket = Math.floor(pct / 25);
@@ -2441,16 +3065,48 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       throw new Error(rawMsg.startsWith('Step ') ? rawMsg : `Step 5 (MP4 Render): ${rawMsg}`);
     }
 
-    setStepState('render', 'done', `${rendered.ext.toUpperCase()} Ready`);
-    lastVideoBlob = rendered.blob;
-    lastVideoExt = rendered.ext;
+    let finalBlob = rendered.blob;
+    let finalExt: 'mp4' | 'webm' = rendered.ext;
+    if ((useFfmpegMasterChk?.checked || rendered.ext === 'webm') && !signal.aborted) {
+      try {
+        setStepState('render', 'active', 'ffmpeg.wasm…');
+        if (renderProgress) renderProgress.value = 92;
+        announceMilestone('Step 5 of 5: Mastering final .MP4 with browser ffmpeg.wasm (faststart & loudnorm)…');
+        finalBlob = await finalizeMp4WithFfmpegWasm({
+          videoBlob: rendered.blob,
+          audioWavBlob: mixed.wavBlob,
+          sourceExt: rendered.ext,
+          applyLoudnorm: Boolean(useFfmpegMasterChk?.checked),
+          onProgress: (fpct, fmsg) => {
+            if (renderProgress) renderProgress.value = Math.min(99, 92 + Math.round((fpct / 100) * 7));
+            setStepState('render', 'active', `ffmpeg ${fpct}%`);
+            if (fpct >= 95) announceMilestone(fmsg);
+          },
+        });
+        finalExt = 'mp4';
+      } catch {
+        // Gracefully keep WebCodecs MP4 / recorder blob if CDN/WASM fails offline
+        finalBlob = rendered.blob;
+        finalExt = rendered.ext;
+      }
+    }
+
+    setStepState('render', 'done', `${finalExt.toUpperCase()} Ready`);
+    lastVideoBlob = finalBlob;
+    lastVideoExt = finalExt;
     lastAudioBlob = mixed.wavBlob;
 
-    activeVideoUrl = URL.createObjectURL(rendered.blob);
+    activeVideoUrl = URL.createObjectURL(finalBlob);
     activeAudioUrl = URL.createObjectURL(mixed.wavBlob);
 
     if (previewVideo) previewVideo.src = activeVideoUrl;
     if (previewAudio) previewAudio.src = activeAudioUrl;
+
+    if (dlVideoBtn) {
+      const dlFileLabel = `${slugTitle()}.${finalExt}`;
+      dlVideoBtn.textContent = `Download Complete Video (${dlFileLabel})`;
+      dlVideoBtn.setAttribute('aria-label', `Download finished video file ${dlFileLabel}`);
+    }
 
     // Generate matching HD YouTube Thumbnail (.PNG)
     const docTitle = ytTitleInput?.value.trim() || topicInput?.value.trim() || 'Voice Studio Documentary';
@@ -2500,13 +3156,18 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
         return `${stamp} ${idx + 1}. ${sc.sceneTitle}`;
       });
       const creditsLines = validScenes
-        .map((sc, idx) => {
+        .flatMap((sc, idx) => {
+          const lines: string[] = [];
           const c = sc.candidates[sc.selectedCandidateIdx];
-          return c
-            ? `Scene ${idx + 1}: "${c.title}" by ${c.author} (${c.license}) via ${c.source} - ${c.sourceUrl}`
-            : '';
-        })
-        .filter(Boolean);
+          if (c) {
+            lines.push(`Scene ${idx + 1} Visual: "${c.title}" by ${c.author} (${c.license}) via ${c.source} - ${c.sourceUrl}`);
+          }
+          if (sc.matchedSfxCandidate) {
+            const sfx = sc.matchedSfxCandidate;
+            lines.push(`Scene ${idx + 1} SFX: "${sfx.title}" by ${sfx.author} (${sfx.license}) via ${sfx.source} - ${sfx.sourceUrl}`);
+          }
+          return lines;
+        });
       if (selectedStockAudio) {
         creditsLines.push(
           `Music: "${selectedStockAudio.title}" by ${selectedStockAudio.author} (${selectedStockAudio.license}) - ${selectedStockAudio.sourceUrl}`
@@ -2530,23 +3191,24 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     // Factual YouTube Readiness & Deliverable Verification List
     if (qualityChecklist) {
       const matchedVisualCount = validScenes.filter((s) => s.candidates.length > 0).length;
+      const matchedSfxCount = validScenes.filter((s) => Boolean(s.matchedSfxCandidate)).length;
       const audioSummary = selectedStockAudio
-        ? `CC0 background track ("${selectedStockAudio.title}")`
+        ? `CC0 background track ("${selectedStockAudio.title}") + ${matchedSfxCount} Openverse CC0 SFX`
         : moodVal === '__custom_upload__' && customAudioBuffer
-          ? 'Custom uploaded background track'
+          ? `Custom uploaded background track + ${matchedSfxCount} Openverse CC0 SFX`
           : activeEffectiveMood === 'none'
-            ? 'Original voice + procedural SFX (0% Content ID risk)'
-            : 'Original voice + procedural soundtrack & SFX (0% Content ID risk)';
+            ? `Original voice + ${matchedSfxCount} Openverse CC0 & procedural SFX (0% Content ID risk)`
+            : `Original voice + procedural soundtrack + ${matchedSfxCount} Openverse CC0 SFX (0% Content ID risk)`;
       const modeSummary =
         visualMode === 'cartoon-dialogue'
-          ? '2-Character Cartoon Dialogue (Dual Voices + 2.5D Camera)'
+          ? '2-Character Cartoon Dialogue (Dual Voices + Three.js 2.5D World)'
           : visualMode === 'cartoon-story'
-            ? 'Animated 2.5D Cartoon Story (Lip-Sync)'
+            ? 'Animated 2.5D Cartoon Story (Three.js + Lip-Sync)'
             : 'Visual Documentary';
       const summaryLines = [
-        `Format & Pacing: ${aspect} ${rendered.ext.toUpperCase()} · ${modeSummary} · ${Math.round(mixed.totalDurationSec)}s (${rendered.engine === 'webcodecs-mp4' ? 'WebCodecs MP4' : 'Browser Recorder'}) at ${speechSpeed}× speech speed`,
+        `Format & Pacing: ${aspect} ${finalExt.toUpperCase()} · ${modeSummary} · ${Math.round(mixed.totalDurationSec)}s (${useFfmpegMasterChk?.checked ? 'Browser ffmpeg.wasm MP4' : rendered.engine === 'webcodecs-mp4' ? 'WebCodecs MP4' : 'Browser Recorder'}) at ${speechSpeed}× speech speed`,
         isCartoonMode
-          ? `Visuals & YPP Safety: Original 2.5D animated worlds, multi-shot camera framing (Wide/Medium/Close-Up) & lip-sync across ${validScenes.length} scenes`
+          ? `Visuals & YPP Safety: Original Three.js 2.5D Painted Town worlds, 3px ink outlines, multi-shot camera framing, mid-scene B-roll cutaways & lip-sync across ${validScenes.length} scenes`
           : `Visual Matching: ${matchedVisualCount}/${validScenes.length} scenes matched to copyright-free stock (${videoClipsUsed} moving video clip${videoClipsUsed === 1 ? '' : 's'})`,
         `Audio & Licensing: ${audioSummary}, auto-ducked & broadcast normalized`,
         `YouTube Pack Ready: ${showCap ? (kineticCap ? 'Kinetic highlighted captions + ' : 'Burned-in captions + ') : ''}.SRT/.VTT files, ${lastThumbBlob ? 'HD .PNG thumbnail, ' : ''}${showOutro ? 'closing Subscribe & Credits outro, ' : ''}timestamps & credits ready`,
@@ -2564,7 +3226,7 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       playCompletionChime('done');
     }
     announceMilestone(
-      `Complete! Rendered ${Math.round(mixed.totalDurationSec)}s ${rendered.ext.toUpperCase()} documentary (${rendered.engine === 'webcodecs-mp4' ? 'Fast WebCodecs MP4' : 'Browser Recorder'}). Ready to preview or download.`
+      `Step 5 Complete — ${Math.round(mixed.totalDurationSec)}s ki poori ${finalExt.toUpperCase()} video tayyar hai! Download Complete Video button par press karein.`
     );
   };
 
@@ -2664,16 +3326,20 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
       calloutText: '',
       narrationText: text,
       visualQuery: topicInput?.value.trim() || 'education documentary nature science',
+      sfxQuery: extractSfxKeywordLocally(text).query,
+      matchedSfxCandidate: null,
       visualAltHint: `Visual background for Chapter ${idx + 1}`,
       transition: (forcedTrans !== '__auto__' ? forcedTrans : 'crossfade') as SceneTransition,
       motion: idx % 2 === 0 ? 'zoom-in' : 'pan-right',
-      sfxCue: idx === 0 ? 'chime' : vm !== 'documentary' ? 'pop' : 'whoosh',
+      sfxCue: idx === 0 ? 'chime' : (extractSfxKeywordLocally(text).query ? 'whoosh' : 'pop'),
       speakerRole: vm === 'cartoon-dialogue' && idx % 2 === 1 ? 'companion' : 'host',
       cameraShot: vm === 'cartoon-dialogue' ? (idx === 0 ? 'two-shot' : idx % 3 === 1 ? 'close-up' : 'medium') : 'medium',
       characterMood: 'curious',
       companionMood: 'excited',
-      settingTheme: 'studio',
-      propIcon: 'lightbulb',
+      settingTheme: detectScriptSetting(text),
+      propIcon: detectScriptProp(text),
+      characterType: detectScriptCharacter(text, vm === 'cartoon-dialogue' && idx % 2 === 1 ? 'companion' : 'host'),
+      companionType: detectScriptCharacter(text, 'companion'),
       candidates: [],
       selectedCandidateIdx: 0,
       searching: true,
@@ -2683,11 +3349,15 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     setStepState('media', 'active', 'Searching…');
     renderScenes();
     if (advancedScenesDetails) advancedScenesDetails.open = true;
-    announceMilestone(`Split script into ${scenesState.length} scenes and matching copyright-safe visuals…`);
-    await Promise.all(scenesState.map((s) => searchStockForScene(s.id, s.visualQuery)));
+    announceMilestone(`Split script into ${scenesState.length} scenes and matching copyright-safe visuals & CC0 SFX…`);
+    await Promise.all([
+      Promise.all(scenesState.map((s) => searchStockForScene(s.id, s.visualQuery))),
+      matchOpenverseCc0SfxForScenes(scenesState),
+    ]);
+    renderScenes();
     setStepState('media', 'done', 'Matched');
     persistDraftNow();
-    const msg = `Ready: ${scenesState.length} scenes loaded with copyright-safe visuals. Click Re-Render Edited Scenes to MP4 below.`;
+    const msg = `Ready: ${scenesState.length} scenes loaded with copyright-safe visuals & CC0 SFX cues. Click Re-Render Edited Scenes to MP4 below.`;
     if (planStatus) planStatus.textContent = msg;
     announceMilestone(msg);
   });
@@ -2696,22 +3366,28 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
     if (scenesState.length >= 20) return;
     const vm = getSelectedVisualMode();
     const nextIdx = scenesState.length;
+    const speakerRole = vm === 'cartoon-dialogue' && nextIdx % 2 === 1 ? 'companion' : 'host';
+    const baseTopic = topicInput?.value.trim() || '';
     scenesState.push({
       id: makeSceneId(),
       sceneTitle: `Scene ${nextIdx + 1}`,
       calloutText: '',
       narrationText: '',
       visualQuery: 'documentary background light',
+      sfxQuery: '',
+      matchedSfxCandidate: null,
       visualAltHint: 'Additional scene visual',
       transition: 'crossfade',
       motion: 'zoom-in',
       sfxCue: vm !== 'documentary' ? 'pop' : 'whoosh',
-      speakerRole: vm === 'cartoon-dialogue' && nextIdx % 2 === 1 ? 'companion' : 'host',
+      speakerRole,
       cameraShot: vm === 'cartoon-dialogue' ? 'medium' : 'wide',
       characterMood: 'curious',
       companionMood: 'excited',
-      settingTheme: 'studio',
-      propIcon: 'lightbulb',
+      settingTheme: detectScriptSetting(baseTopic),
+      propIcon: detectScriptProp(baseTopic),
+      characterType: detectScriptCharacter(baseTopic, speakerRole),
+      companionType: detectScriptCharacter(baseTopic, 'companion'),
       candidates: [],
       selectedCandidateIdx: 0,
       searching: false,
@@ -2773,11 +3449,172 @@ export async function mountVideoAutomation(hooks: AutomationMountHooks): Promise
   };
 
   const slugTitle = () =>
-    (ytTitleInput?.value.trim() || 'voice-studio-documentary')
+    (topicInput?.value.trim() || ytTitleInput?.value.trim() || 'voice-studio-documentary')
       .toLowerCase()
       .replace(/[^a-z0-9\u0600-\u06FF]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 48) || 'voice-studio-documentary';
+
+  const buildCurrentStoryTs = (): string => {
+    const aspect = (aspectSel?.value || '9:16') as VideoAspect;
+    const width = aspect === '16:9' ? 1280 : 720;
+    const height = aspect === '9:16' ? 1280 : 720;
+    const docTitle = ytTitleInput?.value.trim() || topicInput?.value.trim() || 'Voice Studio 2.5D Story';
+    const sourceList = scenesState.length
+      ? scenesState
+      : [
+          {
+            id: 'sc_preview_1',
+            sceneTitle: docTitle,
+            calloutText: 'Opening Hook',
+            narrationText: scriptInput?.value.trim() || topicInput?.value.trim() || 'Sample animated 2.5D scene',
+            visualQuery: topicInput?.value.trim() || 'painted town highway',
+            visualAltHint: docTitle,
+            transition: 'zoom-reveal' as SceneTransition,
+            motion: 'zoom-in' as SceneMotion,
+            sfxCue: 'whoosh' as SfxCue,
+            sfxQuery: extractSfxKeywordLocally(topicInput?.value || scriptInput?.value || '').query,
+            speakerRole: 'host' as const,
+            cameraShot: 'two-shot',
+            characterMood: 'curious',
+            companionMood: 'excited',
+            settingTheme: 'ancient-street',
+            propIcon: 'lightbulb',
+            candidates: [],
+            selectedCandidateIdx: 0,
+            searching: false,
+          },
+        ];
+
+    let cursorSec = 0;
+    const renderLikeScenes: AutoRenderScene[] = sourceList.map((sc) => {
+      const tm = lastTimelineForStory.find((t) => t.id === sc.id);
+      const words = sc.narrationText.trim().split(/\s+/).filter(Boolean).length;
+      const estDur = Math.max(4.5, Number((words / 2.35 + 0.6).toFixed(2)));
+      const startSec = tm ? tm.startSec : cursorSec;
+      const endSec = tm ? tm.endSec : Number((startSec + estDur).toFixed(2));
+      const speechStartSec = tm ? tm.speechStartSec : Number((startSec + 0.15).toFixed(2));
+      const speechEndSec = tm ? tm.speechEndSec : Number((endSec - 0.35).toFixed(2));
+      cursorSec = endSec;
+      return {
+        id: sc.id,
+        sceneTitle: sc.sceneTitle,
+        calloutText: sc.calloutText,
+        narrationText: sc.narrationText,
+        startSec,
+        endSec,
+        speechStartSec,
+        speechEndSec,
+        transition: sc.transition,
+        motion: sc.motion,
+        sfxCue: sc.sfxCue,
+        sfxQuery: sc.sfxQuery,
+        speakerRole: sc.speakerRole || 'host',
+        cameraShot: sc.cameraShot || 'two-shot',
+        characterMood: sc.characterMood || 'curious',
+        companionMood: sc.companionMood || 'excited',
+        settingTheme: sc.settingTheme || detectScriptSetting(sc.narrationText),
+        propIcon: sc.propIcon || detectScriptProp(sc.narrationText),
+        characterType: sc.characterType || detectScriptCharacter(sc.narrationText, sc.speakerRole || 'host'),
+        companionType: sc.companionType || detectScriptCharacter(sc.narrationText, 'companion'),
+      };
+    });
+
+    return buildStoryTsSource(docTitle, width, height, 24, renderLikeScenes);
+  };
+
+  runPythonPaceBtn?.addEventListener('click', async () => {
+    runPythonPaceBtn.disabled = true;
+    const origText = runPythonPaceBtn.textContent || 'Run Python Scene Pacing & SFX Detector';
+    runPythonPaceBtn.textContent = 'Running Python (Pyodide)…';
+    try {
+      const inputs = scenesState.length
+        ? scenesState.map((sc) => ({
+            id: sc.id,
+            sceneTitle: sc.sceneTitle,
+            narrationText: sc.narrationText,
+            visualQuery: sc.visualQuery,
+            sfxCue: sc.sfxCue,
+            sfxQuery: sc.sfxQuery,
+          }))
+        : [
+            {
+              id: 'draft_input',
+              sceneTitle: topicInput?.value.trim() || 'Topic Draft',
+              narrationText: scriptInput?.value.trim() || topicInput?.value.trim() || 'Karakoram Highway truck mountain',
+              visualQuery: topicInput?.value.trim() || 'mountain highway',
+              sfxCue: 'whoosh',
+              sfxQuery: '',
+            },
+          ];
+
+      if (pythonOutputEl) {
+        pythonOutputEl.hidden = false;
+        pythonOutputEl.textContent = 'Loading browser Python (Pyodide) runtime and analyzing pacing…';
+      }
+      const report = await analyzeAndPaceScenesWithPython(inputs, aspectSel?.value || '9:16');
+
+      if (scenesState.length) {
+        report.scenes.forEach((r) => {
+          const target = scenesState.find((s) => s.id === r.id);
+          if (target && !target.sfxQuery?.trim() && r.suggestedSfxQuery) {
+            target.sfxQuery = r.suggestedSfxQuery;
+          }
+        });
+        renderScenes();
+        scheduleDraftSave();
+      }
+
+      const detectedSummary = report.scenes
+        .filter((s) => s.suggestedSfxQuery)
+        .map((s, i) => `S${i + 1}: ${s.suggestedSfxQuery}`)
+        .join(' · ');
+
+      const summary = [
+        `Engine: ${report.engine === 'pyodide-wasm' ? 'Browser Pyodide Python' : 'Browser Fast Fallback'}`,
+        `Total: ${report.totalWords} words (~${report.estimatedTotalSec}s, recommended ${report.recommendedSpeed}×)`,
+        report.shortsFitNote,
+        detectedSummary ? `Openverse CC0 SFX Cues: ${detectedSummary}` : 'No custom SFX cues detected yet.',
+      ].join(' | ');
+
+      if (pythonOutputEl) {
+        pythonOutputEl.hidden = false;
+        pythonOutputEl.textContent = summary;
+      }
+      announceMilestone(`Python pacing complete: ${report.shortsFitNote}`);
+      if (chimeEnabledChk?.checked) playCompletionChime('done');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Python scene check failed.';
+      if (pythonOutputEl) {
+        pythonOutputEl.hidden = false;
+        pythonOutputEl.textContent = msg;
+      }
+      announceMilestone(msg);
+    } finally {
+      runPythonPaceBtn.disabled = false;
+      runPythonPaceBtn.textContent = origText;
+    }
+  });
+
+  viewStoryTsBtn?.addEventListener('click', () => {
+    if (!storyTsPreviewEl) return;
+    const willShow = storyTsPreviewEl.hidden;
+    if (willShow) {
+      storyTsPreviewEl.textContent = buildCurrentStoryTs();
+    }
+    storyTsPreviewEl.hidden = !willShow;
+    viewStoryTsBtn.setAttribute('aria-expanded', String(willShow));
+    announceMilestone(willShow ? 'Displayed generated story.ts 2.5D shot plan.' : 'Closed story.ts shot plan preview.');
+  });
+
+  dlStoryTsBtn?.addEventListener('click', () => {
+    const code = buildCurrentStoryTs();
+    if (storyTsPreviewEl && !storyTsPreviewEl.hidden) {
+      storyTsPreviewEl.textContent = code;
+    }
+    triggerDownload(new Blob([code], { type: 'text/typescript;charset=utf-8' }), `${slugTitle()}-story.ts`);
+    announceMilestone(`Downloaded ${slugTitle()}-story.ts shot plan.`);
+  });
 
   dlVideoBtn?.addEventListener('click', () => triggerDownload(lastVideoBlob, `${slugTitle()}.${lastVideoExt}`));
   dlThumbBtn?.addEventListener('click', () => triggerDownload(lastThumbBlob, `${slugTitle()}-thumbnail.png`));

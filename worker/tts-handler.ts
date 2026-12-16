@@ -1200,19 +1200,32 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
   }
 
   if (url.pathname === '/api/stock-search' && request.method === 'GET') {
-    const userOrErr = await verifyFirebaseUser(request);
-    if (userOrErr instanceof Response) return userOrErr;
-    const allowed = await checkRateLimit(kv, `stock:${userOrErr.uid}`, 45, 60);
-    if (!allowed) {
-      return json({ error: 'Too many media search requests. Please wait a few seconds.' }, 429);
+    const authHeader = request.headers.get('Authorization') || '';
+    const hasBearer = authHeader.toLowerCase().startsWith('bearer ');
+    let authedUid = '';
+    if (hasBearer) {
+      const userOrErr = await verifyFirebaseUser(request);
+      if (userOrErr instanceof Response) return userOrErr;
+      authedUid = userOrErr.uid;
+      const allowed = await checkRateLimit(kv, `stock:${authedUid}`, 45, 60);
+      if (!allowed) {
+        return json({ error: 'Too many media search requests. Please wait a few seconds.' }, 429);
+      }
+    } else {
+      const ipOk = await checkRateLimit(kv, `stock:ip:${clientIp}`, 24, 60);
+      if (!ipOk) {
+        return json({ error: 'Too many public stock media searches. Please wait a few seconds.' }, 429);
+      }
     }
+
     const q = (url.searchParams.get('q') || '').trim().slice(0, 140);
     const rawType = (url.searchParams.get('type') || 'image').toLowerCase();
     const mediaType = rawType === 'audio' ? 'audio' : 'image';
     const rawOrientation = (url.searchParams.get('orientation') || 'landscape').toLowerCase();
     const orientation =
       rawOrientation === 'portrait' || rawOrientation === 'square' ? rawOrientation : 'landscape';
-    const includeVideo = url.searchParams.get('includeVideo') === '1';
+    const includeVideo = Boolean(authedUid && url.searchParams.get('includeVideo') === '1');
+    const strictCc0 = url.searchParams.get('strictCc0') === '1';
     if (q.length < 2) {
       return json({ error: 'Enter at least 2 characters to search free stock media.' }, 400);
     }
@@ -1221,11 +1234,14 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
       mediaType,
       orientation,
       includeVideo,
-      keys: {
-        pixabayApiKey: cleanStockKey(eff.runtime.pixabayApiKey) || resolveEnvStockKey(env, 'PIXABAY_API_KEY'),
-        pexelsApiKey: cleanStockKey(eff.runtime.pexelsApiKey) || resolveEnvStockKey(env, 'PEXELS_API_KEY'),
-        freesoundApiKey: cleanStockKey(eff.runtime.freesoundApiKey) || resolveEnvStockKey(env, 'FREESOUND_API_KEY'),
-      },
+      strictCc0,
+      keys: authedUid
+        ? {
+            pixabayApiKey: cleanStockKey(eff.runtime.pixabayApiKey) || resolveEnvStockKey(env, 'PIXABAY_API_KEY'),
+            pexelsApiKey: cleanStockKey(eff.runtime.pexelsApiKey) || resolveEnvStockKey(env, 'PEXELS_API_KEY'),
+            freesoundApiKey: cleanStockKey(eff.runtime.freesoundApiKey) || resolveEnvStockKey(env, 'FREESOUND_API_KEY'),
+          }
+        : undefined,
     });
     return json({ ok: true, ...result });
   }
@@ -2598,7 +2614,8 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
     const scriptText = strField(body.scriptText).trim().slice(0, 12000);
     const targetLang = strField(body.targetLang || 'Auto').trim().slice(0, 40) || 'Auto';
     const styleHint = strField(body.speakingStyle || 'Documentary').trim().slice(0, 80);
-    const maxAllowed = Math.max(3, Math.min(20, eff.runtime.maxAutoScenes || 8));
+    const maxAllowed =
+      userSuppliedKey || userOpenrouterKey ? 20 : Math.max(3, Math.min(20, eff.runtime.maxAutoScenes || 8));
     const requestedScenes = Math.max(3, Math.min(maxAllowed, Number(body.sceneCount) || 6));
 
     if (mode === 'topic' && topic.length < 3) {
@@ -2698,6 +2715,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
         '- transition: one of "crossfade", "slide-left", "slide-right", "zoom-reveal", "dip-black"',
         '- motion: one of "zoom-in", "zoom-out", "pan-left", "pan-right"',
         '- sfxCue: one of "whoosh", "chime", "impact", "riser", "pop", "sparkle", "boing", "none"',
+        '- sfxQuery: concise 2-to-3 English keywords for an Openverse CC0 real sound effect matching the scene action (e.g. "truck driving", "rock crash", "heavy rain", "wind howling", "crowd applause"), or "none" if pure calm speech.',
         '- characterMood: one of "curious", "excited", "surprised", "determined", "thinking", "happy"',
         '- companionMood: one of "curious", "excited", "surprised", "determined", "thinking", "happy"',
         '- speakerRole: one of "host", "companion"',
@@ -2708,16 +2726,18 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
 
       const langRule =
         targetLang === 'Auto'
-          ? 'Match the language of the input strictly (Urdu Nastaliq script for Urdu input, English for English input).'
-          : `Write scene narrationText, sceneTitle, calloutText, videoTitle, and youtubeDescription in ${targetLang}. Keep visualQuery strictly in English.`;
+          ? 'Match the language of the input strictly (Urdu Nastaliq script for Urdu input, Roman Urdu Latin script for Roman Urdu input, English for English input).'
+          : targetLang === 'Roman Urdu'
+            ? 'Write scene narrationText, sceneTitle, calloutText, videoTitle, and youtubeDescription in crisp conversational Roman Urdu (Latin alphabet Pakistani spoken style, clear for TTS pronunciation). Keep visualQuery and sfxQuery strictly in English.'
+            : `Write scene narrationText, sceneTitle, calloutText, videoTitle, and youtubeDescription in ${targetLang}. Keep visualQuery and sfxQuery strictly in English.`;
 
       const prompt =
         mode === 'script'
           ? `Split and structure ONLY this user script into ${requestedScenes} fast-paced ${isDialogue ? '2-character animated dialogue (alternating host and companion speakerRole)' : isCartoon ? 'animated cartoon story' : 'documentary'} scenes while preserving the user's exact facts, arguments, and voice. Style: ${styleHint}. ${langRule}\n\nScript:\n${scriptText}`
           : isDialogue
-            ? `Write a snappy, entertaining ${requestedScenes}-scene 2-character animated cartoon dialogue strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nAlternate speakerRole naturally between "host" (curious guide/storyteller) and "companion" (witty friend asking sharp questions or reacting). Open Scene 1 with a bold 3-second hook, keep every turn tight (22-48 spoken words), vary cameraShot (two-shot, close-up, medium, wide), pair characterMood + companionMood + settingTheme + propIcon, and finish with a satisfying twist/payoff.`
+            ? `Write a snappy, entertaining ${requestedScenes}-scene 2-character animated cartoon dialogue strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nAlternate speakerRole naturally between "host" (curious guide/storyteller) and "companion" (witty friend asking sharp questions or reacting). Open Scene 1 with a bold 3-second hook, keep every turn tight (22-48 spoken words), vary cameraShot (two-shot, close-up, medium, wide), pair characterMood + companionMood + settingTheme + propIcon + sfxQuery, and finish with a satisfying twist/payoff.`
             : isCartoon
-              ? `Write a high-retention ${requestedScenes}-scene animated cartoon story/explainer strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nOpen Scene 1 with an irresistible curiosity hook in the first 3 seconds, give each scene punchy visual beat transitions (~28-55 spoken words per scene) paired with varied cameraShot, characterMood, settingTheme, and propIcon, and end with a memorable twist or takeaway.`
+              ? `Write a high-retention ${requestedScenes}-scene animated cartoon story/explainer strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nOpen Scene 1 with an irresistible curiosity hook in the first 3 seconds, give each scene punchy visual beat transitions (~28-55 spoken words per scene) paired with varied cameraShot, characterMood, settingTheme, propIcon, and sfxQuery, and end with a memorable twist or takeaway.`
               : `Write an absorbing, deeply factual ${requestedScenes}-scene documentary script strictly focused on:\n"${topic}"\nStyle: ${styleHint}. ${langRule}\nOpen Scene 1 with a gripping hook directly about the topic, keep each scene tight (35-65 words) with clear visual momentum and zero filler.`;
 
       const schema = {
@@ -2740,6 +2760,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
                 transition: { type: 'STRING' },
                 motion: { type: 'STRING' },
                 sfxCue: { type: 'STRING' },
+                sfxQuery: { type: 'STRING' },
                 characterMood: { type: 'STRING' },
                 companionMood: { type: 'STRING' },
                 speakerRole: { type: 'STRING' },
@@ -2756,6 +2777,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
                 'transition',
                 'motion',
                 'sfxCue',
+                'sfxQuery',
                 'characterMood',
                 'companionMood',
                 'speakerRole',
@@ -2809,6 +2831,7 @@ async function routeApiRequest(request: Request, env: WorkerEnv): Promise<Respon
               transition: strField(item.transition) || 'crossfade',
               motion: strField(item.motion) || (idx % 2 === 0 ? 'zoom-in' : 'pan-right'),
               sfxCue: strField(item.sfxCue) || (idx === 0 ? 'chime' : isCartoon ? 'pop' : 'whoosh'),
+              sfxQuery: strField(item.sfxQuery).slice(0, 60),
               characterMood: strField(item.characterMood) || 'curious',
               companionMood: strField(item.companionMood) || (speakerRole === 'companion' ? 'excited' : 'thinking'),
               speakerRole,

@@ -64,6 +64,34 @@ const EXACT_ALLOWED_MEDIA_HOSTS = new Set([
 
 const ARCHIVE_SUBDOMAIN_RE = /^ia\d{6,9}\.us\.archive\.org$/;
 
+const OPENVERSE_PER_MIN_LIMIT = 18;
+const OPENVERSE_PER_DAY_LIMIT = 195;
+const openverseMinuteWindow: number[] = [];
+let openverseDayKey = '';
+let openverseDayCount = 0;
+const openverseAudioCache = new Map<
+  string,
+  { ts: number; result: { items: StockMediaItem[]; ok: boolean; status?: number } }
+>();
+
+function canCallOpenverseApi(): boolean {
+  const now = Date.now();
+  const today = new Date(now).toISOString().slice(0, 10);
+  if (openverseDayKey !== today) {
+    openverseDayKey = today;
+    openverseDayCount = 0;
+  }
+  while (openverseMinuteWindow.length && now - openverseMinuteWindow[0] > 60_000) {
+    openverseMinuteWindow.shift();
+  }
+  if (openverseMinuteWindow.length >= OPENVERSE_PER_MIN_LIMIT || openverseDayCount >= OPENVERSE_PER_DAY_LIMIT) {
+    return false;
+  }
+  openverseMinuteWindow.push(now);
+  openverseDayCount += 1;
+  return true;
+}
+
 function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = 8500): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -338,14 +366,27 @@ async function searchOpenverseImages(query: string, limit = 6): Promise<{ items:
   }
 }
 
-async function searchOpenverseAudio(query: string, limit = 6): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number }> {
+async function searchOpenverseAudio(
+  query: string,
+  limit = 6,
+  strictCc0 = false
+): Promise<{ items: StockMediaItem[]; ok: boolean; status?: number }> {
+  const cacheKey = `${strictCc0 ? 'cc0' : 'all'}:${limit}:${query.trim().toLowerCase()}`;
+  const cached = openverseAudioCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < 30 * 60_000) {
+    return cached.result;
+  }
+
   const runOnce = async (q: string, useCommercialFallback = false) => {
+    if (!canCallOpenverseApi()) {
+      return { items: [] as StockMediaItem[], ok: false, status: 429 };
+    }
     const url = new URL('https://api.openverse.org/v1/audio/');
     url.searchParams.set('q', q);
-    if (useCommercialFallback) {
+    if (useCommercialFallback && !strictCc0) {
       url.searchParams.set('license_type', 'commercial');
     } else {
-      url.searchParams.set('license', 'cc0,pdm');
+      url.searchParams.set('license', strictCc0 ? 'cc0' : 'cc0,pdm');
     }
     url.searchParams.set('mature', 'false');
     url.searchParams.set('page_size', String(limit));
@@ -369,6 +410,8 @@ async function searchOpenverseAudio(query: string, limit = 6): Promise<{ items: 
     const out: StockMediaItem[] = [];
     for (const r of data.results || []) {
       if (!r.id || !r.url || !validateAllowedMediaUrl(r.url)) continue;
+      const licLower = String(r.license || '').trim().toLowerCase();
+      if (strictCc0 && licLower && licLower !== 'cc0' && licLower !== 'pdm') continue;
       const title = (r.title || 'Openverse Audio Track').slice(0, 90);
       const licUpper = (r.license || 'CC0').toUpperCase();
       out.push({
@@ -392,13 +435,25 @@ async function searchOpenverseAudio(query: string, limit = 6): Promise<{ items: 
 
   try {
     const first = await runOnce(query, false);
-    if (first.items.length > 0 || !first.ok) return first;
+    if (first.items.length > 0 || !first.ok) {
+      if (first.ok) openverseAudioCache.set(cacheKey, { ts: Date.now(), result: first });
+      return first;
+    }
     const shortQ = simplifyQueryToKeywords(query, 2);
     if (shortQ && shortQ.toLowerCase() !== query.trim().toLowerCase()) {
       const retryCc0 = await runOnce(shortQ, false);
-      if (retryCc0.items.length > 0) return retryCc0;
+      if (retryCc0.items.length > 0 || strictCc0) {
+        if (retryCc0.ok) openverseAudioCache.set(cacheKey, { ts: Date.now(), result: retryCc0 });
+        return retryCc0;
+      }
     }
-    return await runOnce(shortQ || query, true);
+    if (strictCc0) {
+      openverseAudioCache.set(cacheKey, { ts: Date.now(), result: first });
+      return first;
+    }
+    const fallbackRes = await runOnce(shortQ || query, true);
+    if (fallbackRes.ok) openverseAudioCache.set(cacheKey, { ts: Date.now(), result: fallbackRes });
+    return fallbackRes;
   } catch {
     return { items: [], ok: false };
   }
@@ -833,6 +888,7 @@ export async function searchCopyrightFreeStock(opts: {
   mediaType: 'image' | 'audio';
   orientation?: StockOrientation;
   includeVideo?: boolean;
+  strictCc0?: boolean;
   keys?: StockKeyConfig;
 }): Promise<{ items: StockMediaItem[]; providersUsed: string[]; diagnostics: StockProviderDiagnostic[] }> {
   const q = opts.query.trim().slice(0, 140);
@@ -841,17 +897,18 @@ export async function searchCopyrightFreeStock(opts: {
   if (!q) return { items: [], providersUsed: [], diagnostics: [] };
 
   if (opts.mediaType === 'audio') {
+    const strictCc0 = Boolean(opts.strictCc0);
     const [openverse, freesound] = await Promise.all([
-      searchOpenverseAudio(q, 6),
-      searchFreesoundAudio(q, keys.freesoundApiKey || '', 6),
+      searchOpenverseAudio(q, 6, strictCc0),
+      strictCc0 ? Promise.resolve({ items: [], ok: false } as StockSearchResult) : searchFreesoundAudio(q, keys.freesoundApiKey || '', 6),
     ]);
     const providersUsed = ['openverse-cc0'];
-    if (keys.freesoundApiKey && freesound.ok) providersUsed.push('freesound');
+    if (!strictCc0 && keys.freesoundApiKey && freesound.ok) providersUsed.push('freesound');
     const diagnostics: StockProviderDiagnostic[] = [
       { provider: 'openverse', configured: true, ok: openverse.ok, status: openverse.status, count: openverse.items.length },
       {
         provider: 'freesound',
-        configured: Boolean(keys.freesoundApiKey),
+        configured: Boolean(!strictCc0 && keys.freesoundApiKey),
         ok: freesound.ok,
         status: freesound.status,
         count: freesound.items.length,

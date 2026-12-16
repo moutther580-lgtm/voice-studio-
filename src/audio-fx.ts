@@ -1,11 +1,12 @@
-export type MusicMood = 'none' | 'documentary' | 'calm' | 'mystery' | 'uplifting' | 'spiritual' | 'dramatic';
-export type SfxCue = 'none' | 'whoosh' | 'chime' | 'impact' | 'riser' | 'pop' | 'sparkle' | 'boing';
+export type MusicMood = 'none' | 'documentary' | 'calm' | 'mystery' | 'uplifting' | 'spiritual' | 'dramatic' | 'march';
+export type SfxCue = 'none' | 'whoosh' | 'chime' | 'impact' | 'riser' | 'pop' | 'sparkle' | 'boing' | 'bleat' | 'pot-clang' | 'splash' | 'wood-hit' | 'snap' | 'door-bell' | 'crowd-gasp' | 'crash' | 'thunk' | 'clink';
 
 export interface SceneAudioInput {
   pcmBytes: Uint8Array;
   sampleRate: number;
   pauseAfterSec: number;
   sfxCue: SfxCue;
+  sfxAudioBuffer?: AudioBuffer | null;
   hasCallout?: boolean;
   hasSecondaryCutaway?: boolean;
   hasSpeakerSwitch?: boolean;
@@ -377,6 +378,43 @@ function scheduleProceduralMusic(
 ) {
   if (mood === 'none') return;
 
+  if (mood === 'march') {
+    const marchFilter = ctx.createBiquadFilter();
+    marchFilter.type = 'lowpass';
+    marchFilter.frequency.value = 1100;
+    marchFilter.connect(dest);
+
+    const stepSec = 0.52; // ~115 BPM military cadence
+    for (let t = 0.2; t < totalSec; t += stepSec) {
+      const kick = ctx.createOscillator();
+      kick.type = 'sine';
+      kick.frequency.setValueAtTime(85, t);
+      kick.frequency.exponentialRampToValueAtTime(42, t + 0.12);
+      const kg = ctx.createGain();
+      kg.gain.setValueAtTime(0.0001, t);
+      kg.gain.linearRampToValueAtTime(0.16, t + 0.008);
+      kg.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      kick.connect(kg);
+      kg.connect(marchFilter);
+      kick.start(t);
+      kick.stop(t + 0.24);
+
+      const marchNote = [146.83, 174.61, 220.0, 261.63][Math.floor((t / stepSec) % 4)];
+      const brass = ctx.createOscillator();
+      brass.type = 'triangle';
+      brass.frequency.value = marchNote;
+      const bg = ctx.createGain();
+      bg.gain.setValueAtTime(0.0001, t);
+      bg.gain.linearRampToValueAtTime(0.09, t + 0.04);
+      bg.gain.exponentialRampToValueAtTime(0.0001, t + stepSec * 0.88);
+      brass.connect(bg);
+      bg.connect(marchFilter);
+      brass.start(t);
+      brass.stop(t + stepSec);
+    }
+    return;
+  }
+
   const chordsByMood: Record<Exclude<MusicMood, 'none'>, number[][]> = {
     documentary: [
       [146.83, 220.0, 261.63, 329.63], // Dm9 feel
@@ -413,6 +451,9 @@ function scheduleProceduralMusic(
       [87.31, 130.81, 174.61, 207.65],
       [77.78, 116.54, 155.56, 196.0],
       [73.42, 110.0, 146.83, 185.0],
+    ],
+    march: [
+      [146.83, 220.0, 261.63, 329.63],
     ],
   };
 
@@ -630,6 +671,24 @@ export async function mixAutomationAudio(opts: {
       const seg = timeline[i];
       const cueTime = i === 0 ? 0.06 : Math.max(0.05, seg.startSec - 0.12);
       scheduleSfxCue(offline, sfxBus, noiseBuf, sc.sfxCue, cueTime, 1.0);
+
+      // Layer matched CC0 Openverse Audio SFX cleanly behind scene onset (ducked below voice)
+      if (sc.sfxAudioBuffer && sc.sfxAudioBuffer.duration > 0.1) {
+        const sfxStart = Math.max(0.05, seg.speechStartSec - 0.08);
+        const maxClipDur = Math.min(2.6, seg.durationSec * 0.68, sc.sfxAudioBuffer.duration);
+        if (maxClipDur > 0.25) {
+          const clipSrc = offline.createBufferSource();
+          clipSrc.buffer = sc.sfxAudioBuffer;
+          const clipGain = offline.createGain();
+          clipGain.gain.setValueAtTime(0.0001, sfxStart);
+          clipGain.gain.linearRampToValueAtTime(0.32, sfxStart + 0.09);
+          clipGain.gain.setValueAtTime(0.24, Math.max(sfxStart + 0.12, sfxStart + maxClipDur - 0.35));
+          clipGain.gain.exponentialRampToValueAtTime(0.0001, sfxStart + maxClipDur);
+          clipSrc.connect(clipGain);
+          clipGain.connect(sfxBus);
+          clipSrc.start(sfxStart, 0, maxClipDur + 0.02);
+        }
+      }
 
       // Subtle tactile pop synced when Vox/Rathee-style highlight callout card enters
       if (sc.hasCallout && seg.durationSec > 2.2) {

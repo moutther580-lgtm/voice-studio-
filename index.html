@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://apis.google.com https://www.gstatic.com; style-src 'self' 'unsafe-inline'; manifest-src 'self'; worker-src 'self' blob:; frame-src 'self' https://accounts.google.com https://*.firebaseapp.com; connect-src 'self' ws: wss: https://generativelanguage.googleapis.com https://openrouter.ai https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebaseinstallations.googleapis.com https://apis.google.com https://www.googleapis.com https://www.gstatic.com https://accounts.google.com; img-src 'self' data: blob: https://www.gstatic.com https://*.googleusercontent.com; media-src 'self' blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval' https://apis.google.com https://www.gstatic.com https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; manifest-src 'self'; worker-src 'self' blob: https://cdn.jsdelivr.net; frame-src 'self' https://accounts.google.com https://*.firebaseapp.com; connect-src 'self' ws: wss: https://generativelanguage.googleapis.com https://openrouter.ai https://api.openverse.org https://cdn.jsdelivr.net https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://firebaseinstallations.googleapis.com https://apis.google.com https://www.googleapis.com https://www.gstatic.com https://accounts.google.com; img-src 'self' data: blob: https://www.gstatic.com https://*.googleusercontent.com; media-src 'self' blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#0B6B63">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/favicon.ico" sizes="any">
@@ -64,7 +64,7 @@
       <a href="/pdf-to-audio" data-page="pdfStudio">PDF to Audio</a>
       <a href="/urdu-tts" data-page="urduTts">Urdu TTS</a>
       <a href="/live-teacher" data-page="liveTeacher">Live Teacher</a>
-      <a href="/automation" data-page="videoAutomation">Video Automation</a>
+      <a href="/automation-studio" data-page="videoAutomation">Video Automation</a>
       <a href="/guides" data-page="guides">Guides</a>
       <a href="/app" data-page="app">Speech Studio</a>
     </nav>
@@ -83,6 +83,7 @@
         <span>Accessibility</span>
       </button>
       <button id="headerAdminBtn" type="button" class="sec" hidden></button>
+      <button id="openSettingsModalBtn" type="button" class="sec" aria-label="Open global studio settings and API keys">Settings</button>
       <button id="headerAuthBtn" type="button" class="pri-btn">Open Studio</button>
     </div>
   </div>
@@ -181,7 +182,7 @@
     <a href="/" data-page="tool">Home (Try It Free)</a>
     <a href="/app" data-page="app">Speech Studio Workspace</a>
     <a href="/live-teacher" data-page="liveTeacher">Live AI Teacher (Primary–PhD)</a>
-    <a href="/automation" data-page="videoAutomation">Video Automation Studio</a>
+    <a href="/automation-studio" data-page="videoAutomation">Video Automation Studio</a>
     <a href="/pdf-to-audio" data-page="pdfStudio">PDF &amp; Book to Audio</a>
     <a href="/podcast-studio" data-page="podcastStudio">Podcast &amp; Translator</a>
     <a href="/account" data-page="account" id="navAccountLink" hidden></a>
@@ -299,7 +300,7 @@
           <li><a href="/" data-page="tool">Home (Try It Free)</a></li>
           <li><a href="/app" data-page="app">Speech Studio (/app)</a></li>
           <li><a href="/live-teacher" data-page="liveTeacher">Live AI Teacher</a></li>
-          <li><a href="/automation" data-page="videoAutomation">Video Automation Studio</a></li>
+          <li><a href="/automation-studio" data-page="videoAutomation">Video Automation Studio</a></li>
           <li><a href="/pdf-to-audio" data-page="pdfStudio">PDF &amp; Book to Audio</a></li>
           <li><a href="/podcast-studio" data-page="podcastStudio">Podcast &amp; Translator</a></li>
           <li><a href="/urdu-tts" data-page="urduTts">Urdu &amp; English TTS</a></li>
@@ -325,6 +326,37 @@
     </div>
   </div>
 </footer>
+
+<div id="settingsModalBackdrop" class="drawer-backdrop" hidden></div>
+<dialog id="globalSettingsModal" class="card" aria-labelledby="settingsModalTitle" style="max-width:540px; width:92%; position:fixed; top:50%; left:50%; transform:translate(-50%, -50%); z-index:1000; margin:0; border:2px solid rgba(245,158,11,0.45); background:rgba(15,23,42,0.98); color:#f8fafc;" hidden>
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+    <h2 id="settingsModalTitle" style="margin:0; font-size:1.25rem; color:#fbbf24;">Global Studio Settings &amp; API Keys</h2>
+    <button id="closeSettingsModalBtn" type="button" class="sec" style="padding:4px 10px;" aria-label="Close settings modal">Close ✕</button>
+  </div>
+  <p class="hint" style="margin-bottom:14px;">Manage your browser-saved Gemini API Key (Unlimited Mode &amp; TTS) and OpenRouter API Key (Video Automation fallback &amp; Cartoon Dialogue planning) in one place.</p>
+  
+  <div style="margin-bottom:14px;">
+    <label for="globalGeminiKeyInput" style="display:block; font-weight:bold; margin-bottom:4px; font-size:13px; color:#e2e8f0;">Gemini API Key (Speech Studio, Live AI Teacher &amp; TTS)</label>
+    <div style="display:flex; gap:8px;">
+      <input id="globalGeminiKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="AIzaSy..." style="flex:1; padding:8px 12px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.3); color:white;">
+      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn sec" style="font-size:12px; padding:8px 12px;">Get Free Key ↗</a>
+    </div>
+  </div>
+
+  <div style="margin-bottom:16px;">
+    <label for="globalOpenrouterKeyInput" style="display:block; font-weight:bold; margin-bottom:4px; font-size:13px; color:#e2e8f0;">OpenRouter API Key (Video Automation Studio 503 Fallback &amp; Storyboard)</label>
+    <div style="display:flex; gap:8px;">
+      <input id="globalOpenrouterKeyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-..." style="flex:1; padding:8px 12px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:rgba(0,0,0,0.3); color:white;">
+      <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn sec" style="font-size:12px; padding:8px 12px;">Get Free Key ↗</a>
+    </div>
+  </div>
+
+  <p id="globalSettingsStatus" class="hint" role="status" aria-live="polite" style="color:#34d399; margin-bottom:14px;"></p>
+
+  <div class="btn-group" style="display:flex; justify-content:flex-end; gap:8px;">
+    <button id="saveGlobalSettingsBtn" type="button" class="pri-btn" style="padding:8px 16px;">Save Keys &amp; Apply</button>
+  </div>
+</dialog>
 
 <script type="module" src="/src/main.ts"></script>
 </body>

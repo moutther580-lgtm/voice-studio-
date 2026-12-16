@@ -308,6 +308,13 @@ function multiRoutePrerenderPlugin() {
           destFile = path.join(subDir, 'index.html');
         }
         await fs.writeFile(destFile, html, 'utf-8');
+
+        // Write static /automation alias alongside /automation-studio
+        if (route.pageId === 'videoAutomation' && route.path === '/automation-studio') {
+          const aliasDir = path.join(distRoot, 'automation');
+          await fs.mkdir(aliasDir, { recursive: true });
+          await fs.writeFile(path.join(aliasDir, 'index.html'), html, 'utf-8');
+        }
       }
     },
   };

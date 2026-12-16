@@ -323,9 +323,9 @@ const HOME_HTML = `<section id="tool" data-page-section="tool">
       </article>
 
       <article class="capability-card">
-        <h3><a href="/automation" data-page="videoAutomation">Video Automation Studio</a></h3>
+        <h3><a href="/automation-studio" data-page="videoAutomation">Video Automation Studio</a></h3>
         <p>Turn a topic or script into a complete YouTube documentary MP4 with 39 speaking styles, copyright-free stock B-roll cutaways, animated highlight callouts, sound effects, and auto-ducked background music—built 100% accessible for blind creators.</p>
-        <p class="hint"><a href="/automation" data-page="videoAutomation">Open Video Automation Studio →</a></p>
+        <p class="hint"><a href="/automation-studio" data-page="videoAutomation">Open Video Automation Studio →</a></p>
       </article>
     </div>
   </section>
@@ -888,16 +888,16 @@ const LIVE_TEACHER_HTML = `<section id="liveTeacher" data-page-section="liveTeac
 </section>`;
 
 const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="videoAutomation" class="legal">
-  ${renderBreadcrumbs('Video Automation Studio', '/automation')}
+  ${renderBreadcrumbs('Video Automation Studio', '/automation-studio')}
   <div class="section-head-row">
-    <h1 tabindex="-1">Video Automation Studio: Topic to Documentary Video</h1>
-    <button type="button" class="sec listen-section-btn" data-listen-target="#videoAutomation" aria-pressed="false">Listen to this section</button>
+    <h1 tabindex="-1">Video Automation Studio: Topic to Documentary &amp; 2.5D Cartoon MP4</h1>
+    <button type="button" class="sec listen-section-btn" data-listen-target="#videoAutomation" aria-pressed="false" aria-label="Listen to Video Automation Studio overview and instructions">Listen to this section</button>
   </div>
-  <p class="lead">Turn your exact topic or script into an original, monetizable YouTube documentary MP4 directly inside your browser. Designed with NVDA and TalkBack accessibility first: 39 speaking styles, multi-cut copyright-free stock visuals, animated highlight callouts, crisp transition SFX, and auto-ducked background music.</p>
+  <p class="lead">Turn your exact topic or script into an original, monetizable 720×1280 or 1280×720 YouTube MP4 directly inside your browser—zero Python/FFmpeg installs needed. Built with NVDA and TalkBack accessibility first: 2.5D Three.js ink-outlined cartoon worlds, Openverse CC0 SFX auto-matching, Wikimedia/NASA B-roll, 39 speaking styles, and synced captions.</p>
 
   <div id="autoAuthPromptCard" class="card">
     <h2 id="autoAuthTitle">Sign in to open Video Automation Studio</h2>
-    <p id="autoAuthLead" class="hint">Verified accounts get free daily automated documentaries, copyright-safe online stock media, procedural Content-ID-safe music &amp; SFX, and MP4 browser rendering.</p>
+    <p id="autoAuthLead" class="hint">Verified accounts get free daily automated documentaries, copyright-safe online stock media, Openverse CC0 sound effects, procedural Content-ID-safe music, and MP4 browser rendering.</p>
     <div id="autoAuthActionRow" class="btn-group">
       <a href="/app" data-page="app" class="btn">Sign in via Speech Studio (/app)</a>
       <a href="/guides/blind-low-vision-students-audio-textbooks" data-page="guideBlindStudents" class="btn sec">Screen-reader accessibility guide</a>
@@ -913,16 +913,16 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
     <div class="card compact-bar auto-draft-bar" id="autoDraftBar" hidden>
       <p id="autoDraftText" class="hint" role="status" aria-live="polite">Saved draft found in this browser.</p>
       <div class="btn-group compact-actions">
-        <button id="autoRestoreDraftBtn" type="button" class="sec">Restore Previous Draft</button>
-        <button id="autoDiscardDraftBtn" type="button" class="sec">Discard Draft</button>
+        <button id="autoRestoreDraftBtn" type="button" class="sec" aria-label="Restore previously saved Video Automation draft">Restore Previous Draft</button>
+        <button id="autoDiscardDraftBtn" type="button" class="sec" aria-label="Discard saved draft and start fresh">Discard Draft</button>
       </div>
     </div>
 
     <section class="card auto-mode-hero-card" id="autoModeSelectorCard" aria-labelledby="autoModeHeading">
       <div class="auto-mode-hero-head">
         <div>
-          <h2 id="autoModeHeading">1. Select Video Mode (Animated Cartoon vs Visual Documentary)</h2>
-          <p id="autoModeHint" class="hint" role="status" aria-live="polite">2-Character Cartoon Dialogue: Host &amp; Companion talk back and forth inside painted 2.5D worlds with 2 separate voices, Wide/Medium/Close-Up camera angles, real-time lip-sync &amp; kinetic captions.</p>
+          <h2 id="autoModeHeading">1. Select Video Mode (2.5D Animated Cartoon vs Visual Documentary)</h2>
+          <p id="autoModeHint" class="hint" role="status" aria-live="polite">2-Character Cartoon Dialogue: Host &amp; Companion talk back and forth inside painted 2.5D Three.js worlds with 2 separate voices, Wide/Medium/Close-Up camera angles, real-time lip-sync &amp; kinetic captions.</p>
         </div>
       </div>
       <div class="row auto-mode-select-row">
@@ -945,15 +945,15 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
         </div>
       </div>
       <div id="autoPresetsBar" class="auto-presets-grid" role="group" aria-label="1-tap animated cartoon and documentary presets">
-        <button type="button" class="auto-preset-btn" data-preset="cartoon_dialogue_shorts" aria-pressed="true">2-Character Cartoon Shorts (9:16)</button>
-        <button type="button" class="auto-preset-btn" data-preset="cartoon_dialogue_show" aria-pressed="false">2-Character Cartoon Show (16:9)</button>
-        <button type="button" class="auto-preset-btn" data-preset="cartoon_shorts" aria-pressed="false">Solo Cartoon Shorts (9:16)</button>
-        <button type="button" class="auto-preset-btn" data-preset="cartoon_explainer" aria-pressed="false">Solo Cartoon Explainer (16:9)</button>
-        <button type="button" class="auto-preset-btn" data-preset="rathee_explainer" aria-pressed="false">Explainer Documentary (16:9)</button>
-        <button type="button" class="auto-preset-btn" data-preset="shorts_reel" aria-pressed="false">Visual Shorts / Reels (9:16)</button>
-        <button type="button" class="auto-preset-btn" data-preset="history_mystery" aria-pressed="false">History &amp; Mystery (16:9)</button>
-        <button type="button" class="auto-preset-btn" data-preset="science_space" aria-pressed="false">Science &amp; Space (16:9)</button>
-        <button type="button" class="auto-preset-btn" data-preset="calm_story" aria-pressed="false">Reflective Storyteller (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="cartoon_dialogue_shorts" aria-pressed="true" aria-label="Apply 2-Character Cartoon Shorts 9:16 template">2-Character Cartoon Shorts (9:16)</button>
+        <button type="button" class="auto-preset-btn" data-preset="cartoon_dialogue_show" aria-pressed="false" aria-label="Apply 2-Character Cartoon Show 16:9 template">2-Character Cartoon Show (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="cartoon_shorts" aria-pressed="false" aria-label="Apply Solo Cartoon Shorts 9:16 template">Solo Cartoon Shorts (9:16)</button>
+        <button type="button" class="auto-preset-btn" data-preset="cartoon_explainer" aria-pressed="false" aria-label="Apply Solo Cartoon Explainer 16:9 template">Solo Cartoon Explainer (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="rathee_explainer" aria-pressed="false" aria-label="Apply Explainer Documentary 16:9 template">Explainer Documentary (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="shorts_reel" aria-pressed="false" aria-label="Apply Visual Shorts and Reels 9:16 template">Visual Shorts / Reels (9:16)</button>
+        <button type="button" class="auto-preset-btn" data-preset="history_mystery" aria-pressed="false" aria-label="Apply History and Mystery 16:9 template">History &amp; Mystery (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="science_space" aria-pressed="false" aria-label="Apply Science and Space 16:9 template">Science &amp; Space (16:9)</button>
+        <button type="button" class="auto-preset-btn" data-preset="calm_story" aria-pressed="false" aria-label="Apply Reflective Storyteller 16:9 template">Reflective Storyteller (16:9)</button>
       </div>
     </section>
 
@@ -962,16 +962,18 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
         <h2>2. Topic, Voices &amp; Studio Setup</h2>
         <div class="row">
           <div>
-            <label for="autoInputMode">Input mode</label>
+            <label for="autoInputMode">Workflow &amp; Intake Mode</label>
             <select id="autoInputMode">
-              <option value="topic" selected>Write AI script strictly from my Topic</option>
-              <option value="script">Use &amp; structure my own Script / Notes</option>
+              <option value="topic" selected>Option 1: Ideas + AI Script (Topic to Video)</option>
+              <option value="script">Option 2: Script to Voiceover &amp; Video (Pasted Script with 3.7 w/s Pacing)</option>
+              <option value="voice_ready">Option 3: Voiceover Ready (Direct 2.5D Animation &amp; Mastered Render)</option>
             </select>
           </div>
           <div>
             <label for="autoLangSelect">Narration &amp; caption language</label>
             <select id="autoLangSelect">
               <option value="Auto" selected>Auto (match input language)</option>
+              <option value="Roman Urdu">Roman Urdu (Aasaan Roman Urdu)</option>
               <option value="Urdu">Urdu (اردو نستعلیق)</option>
               <option value="English">English</option>
               <option value="Hindi">Hindi</option>
@@ -983,23 +985,36 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
             <select id="autoSceneCount">
               <option value="3">3 scenes (~30–45 sec)</option>
               <option value="4">4 scenes (~45–60 sec)</option>
-              <option value="5">5 scenes (~60–75 sec)</option>
-              <option value="6" selected>6 scenes (~75–90 sec)</option>
+              <option value="5">5 scenes (~55–70 sec Shorts sweet spot)</option>
+              <option value="6" selected>6 scenes (~60–85 sec)</option>
               <option value="8">8 scenes (~2 min)</option>
             </select>
           </div>
         </div>
 
+        <div class="btn-group compact-actions" style="margin-bottom:10px;">
+          <button id="autoShow10IdeasBtn" type="button" class="sec" aria-label="Open 10 Viral Pakistani Story Ideas in Roman Urdu">💡 10 Viral Pakistani Ideas (Roman Urdu)</button>
+        </div>
+
+        <div id="auto10IdeasPanel" class="card compact-bar" hidden style="margin-bottom:12px; background:rgba(30,41,59,0.7); border:1px solid rgba(245,158,11,0.35);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="color:#fbbf24;">10 Authentic Pakistani Story Ideas (Click to Load):</strong>
+            <button id="autoClose10IdeasBtn" type="button" class="sec" style="padding:2px 8px; font-size:12px;" aria-label="Close 10 Ideas list">Close ✕</button>
+          </div>
+          <ul id="auto10IdeasList" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:6px; margin:0; padding:0; list-style:none;"></ul>
+        </div>
+
         <div id="autoTopicWrap">
           <label for="autoTopicInput">Topic or story idea</label>
-          <input id="autoTopicInput" type="text" dir="auto" maxlength="400" placeholder="Example: Why 90% of people quit YouTube too early, or James Webb discoveries in Urdu">
+          <input id="autoTopicInput" type="text" dir="auto" maxlength="400" placeholder="Example: KKH Karakoram Highway, or Sultan The Eid Bakra, or Chacha Bashir Aur Lota">
         </div>
 
         <div id="autoScriptWrap" hidden>
           <label for="autoScriptInput">Paste your own script or dialogue notes</label>
-          <textarea id="autoScriptInput" rows="5" dir="auto" maxlength="12000" placeholder="Paste your Urdu or English paragraphs here..."></textarea>
+          <textarea id="autoScriptInput" rows="5" dir="auto" maxlength="12000" placeholder="Paste your Roman Urdu, Urdu, or English paragraphs here..."></textarea>
+          <p id="autoScriptPacingHint" class="hint" role="status" aria-live="polite">Pacing standard: ~3.7 words/second (20s = 75 words, 30s = 110 words, 60s = 220 words).</p>
           <div class="btn-group compact-actions">
-            <button id="autoSplitLocalBtn" type="button" class="sec">Split My Script Locally (Skip AI Script Quota)</button>
+            <button id="autoSplitLocalBtn" type="button" class="sec" aria-label="Split pasted script locally without spending AI script quota">Split My Script Locally (Skip AI Script Quota)</button>
           </div>
         </div>
 
@@ -1039,22 +1054,35 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           <label for="autoOpenrouterKey">Optional OpenRouter API Key (auto-fallback for Cartoon Dialogue &amp; Storyboard planning)</label>
           <div class="input-inline-row">
             <input id="autoOpenrouterKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-v1-...">
-            <button id="autoOpenrouterToggleVis" type="button" class="sec" aria-pressed="false">Show</button>
-            <button id="autoOpenrouterClear" type="button" class="sec">Clear</button>
-            <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free OpenRouter Key ↗</a>
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn sec">Get Free Gemini Key ↗</a>
+            <button id="autoOpenrouterToggleVis" type="button" class="sec" aria-pressed="false" aria-label="Show or hide OpenRouter API key">Show</button>
+            <button id="autoOpenrouterClear" type="button" class="sec" aria-label="Clear saved OpenRouter API key from browser">Clear</button>
+            <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn sec" aria-label="Get Free OpenRouter API key in new tab">Get Free OpenRouter Key ↗</a>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="btn sec" aria-label="Get Free Gemini API key in new tab">Get Free Gemini Key ↗</a>
           </div>
-          <p id="autoOpenrouterStatus" class="hint" role="status" aria-live="polite">Saved strictly in your browser. If Gemini is experiencing high demand, dialogue and storyboard planning switch automatically to OpenRouter.</p>
+          <p id="autoOpenrouterStatus" class="hint" role="status" aria-live="polite">Saved strictly in your browser. Having either a Gemini key or an OpenRouter key unlocks Unlimited Mode up to 20 scenes.</p>
+        </details>
+
+        <details class="panel auto-tools-details" id="autoBrowserToolsPanel">
+          <summary>Browser Python (Pyodide) &amp; <code>story.ts</code> Shot Plan (Zero Install)</summary>
+          <p class="hint">Python (Pyodide) and <code>ffmpeg.wasm</code> run 100% inside your browser—nothing to install on Windows, Mac, or phone.</p>
+          <div class="btn-group compact-actions">
+            <button id="autoRunPythonPaceBtn" type="button" class="sec" aria-label="Run Python in browser to check 55-70s Shorts pacing and detect Openverse CC0 SFX cues">Run Python Scene Pacing &amp; SFX Detector</button>
+            <button id="autoViewStoryTsBtn" type="button" class="sec" aria-label="Inspect generated story.ts 2.5D camera shot plan">Inspect story.ts Shot Plan</button>
+            <button id="autoDlStoryTsBtn" type="button" class="sec" aria-label="Download story.ts shot plan file">Download story.ts</button>
+          </div>
+          <p id="autoPythonOutput" class="auto-py-output" role="status" aria-live="polite" hidden></p>
+          <pre id="autoStoryTsPreview" class="auto-story-pre" hidden></pre>
         </details>
 
         <hr class="divider">
 
-        <h3>Music, Sound Effects &amp; Editing Options</h3>
+        <h3>Music, Openverse CC0 Sound Effects &amp; Editing Options</h3>
         <div class="row">
           <div>
             <label for="autoMusicMood">Copyright-free music mood</label>
             <select id="autoMusicMood">
-              <option value="uplifting" selected>Uplifting Animated &amp; Tech Progress (0% Copyright Risk)</option>
+              <option value="march" selected>Broughton Bridge March Score (Twist Pause &amp; Low Drone)</option>
+              <option value="uplifting">Uplifting Animated &amp; Tech Progress (0% Copyright Risk)</option>
               <option value="documentary">Investigative Documentary Pulse (0% Copyright Risk)</option>
               <option value="calm">Calm Educational Ambient Pad</option>
               <option value="mystery">Mystery &amp; Deep History Tension</option>
@@ -1075,7 +1103,7 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
             </select>
           </div>
           <div>
-            <label for="autoSfxVol">Sound effects level (Cartoon Pops &amp; Whooshes)</label>
+            <label for="autoSfxVol">Sound effects level (Openverse CC0 + Pops &amp; Whooshes)</label>
             <select id="autoSfxVol">
               <option value="0.3">Gentle (30%)</option>
               <option value="0.5">Broadcast Standard (50%)</option>
@@ -1088,10 +1116,10 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
         <div id="autoCc0AudioWrap" class="auto-sub-box" hidden>
           <div class="auto-search-row">
             <div style="flex:1 1 220px">
-              <label for="autoCc0AudioQuery">Search CC0 &amp; Royalty-Free Music (Openverse / Freesound)</label>
+              <label for="autoCc0AudioQuery">Search CC0 &amp; Royalty-Free Music (Openverse CC0 / Freesound)</label>
               <input id="autoCc0AudioQuery" type="text" maxlength="120" value="ambient documentary background" placeholder="e.g. ambient piano documentary">
             </div>
-            <button id="autoCc0AudioSearchBtn" type="button" class="sec">Search CC0 Tracks</button>
+            <button id="autoCc0AudioSearchBtn" type="button" class="sec" aria-label="Search Openverse CC0 copyright-free background audio tracks">Search CC0 Tracks</button>
           </div>
           <div id="autoCc0AudioResults" class="hint" role="region" aria-live="polite" aria-label="CC0 background audio search results"></div>
         </div>
@@ -1124,8 +1152,16 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
         </div>
 
         <label class="inline-check">
+          <input id="autoUseThreeJsWorld" type="checkbox" checked>
+          <span>Render true 2.5D Three.js World (Painted Town, 3px Ink Outlines, Lens Blur &amp; Gliding Camera)</span>
+        </label>
+        <label class="inline-check">
+          <input id="autoUseFfmpegMaster" type="checkbox" checked>
+          <span>Master final .MP4 in browser with ffmpeg.wasm (Faststart + Loudnorm Broadcast Audio)</span>
+        </label>
+        <label class="inline-check">
           <input id="autoIncludeStockVideo" type="checkbox" checked>
-          <span>Include moving copyright-free stock video clips (in Visual Documentary mode)</span>
+          <span>Include moving copyright-free stock video clips &amp; mid-scene visual cutaways</span>
         </label>
         <label class="inline-check">
           <input id="autoShowIntroCard" type="checkbox" checked>
@@ -1153,12 +1189,22 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
         </label>
 
         <div class="btn-group auto-primary-actions">
-          <button id="autoOneClickBuildBtn" type="button">Create &amp; Render Complete Video (1-Click)</button>
-          <button id="autoPlanBtn" type="button" class="sec">Generate Storyboard Only (Optional Review)</button>
-          <button id="autoCancelVideoBtn" type="button" class="dng" hidden>Stop Build</button>
+          <button id="autoOneClickBuildBtn" type="button" aria-label="Create and render complete MP4 video automatically in 1 click">Create &amp; Render Complete Video (1-Click)</button>
+          <button id="autoPlanBtn" type="button" class="sec" aria-label="Generate script storyboard and visuals only for optional review before rendering">Generate Storyboard Only (Optional Review)</button>
+          <button id="autoContactSheetBtn" type="button" class="sec" aria-label="Inspect contact sheet stills visual proof of characters and 3D scenes">Contact Sheet / Stills (Visual Proof)</button>
+          <button id="autoCancelVideoBtn" type="button" class="dng" hidden aria-label="Stop and cancel current video build">Stop Build</button>
         </div>
         <p id="autoPlanStatus" class="hint" role="status" aria-live="polite"></p>
         <p id="autoPlanErr" class="hint err-msg" role="alert" aria-live="assertive"></p>
+
+        <div id="autoContactSheetModal" class="card" hidden style="margin-top:14px; border:2px solid rgba(245, 158, 11, 0.45); background: rgba(15, 23, 42, 0.95);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0; color:#fbbf24; font-size:1.15rem;">Contact Sheet / Stills Review (Visual Proof)</h3>
+            <button id="autoCloseContactSheetBtn" type="button" class="sec" style="padding:2px 8px; font-size:12px;" aria-label="Close contact sheet review">Close ✕</button>
+          </div>
+          <p class="hint">Visual proof of every scene: 2.5D Characters (Bakra, Chacha, Dadi, Host), 3D Props (Lota, Chai, Laathi, Charpai), camera angles, and sound cues strictly aligned with your script.</p>
+          <div id="autoContactSheetGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px;"></div>
+        </div>
       </div>
 
       <aside class="card auto-live-status-card" id="autoLiveStatusCard" aria-labelledby="autoLiveHeading">
@@ -1172,7 +1218,7 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
             <span class="auto-step-state">Waiting</span>
           </li>
           <li id="autoStepMedia" class="auto-step-item" data-state="pending">
-            <span class="auto-step-name">2. Auto-match stock B-roll visuals</span>
+            <span class="auto-step-name">2. Auto-match Stock B-Roll &amp; Openverse CC0 SFX</span>
             <span class="auto-step-state">Waiting</span>
           </li>
           <li id="autoStepVoice" class="auto-step-item" data-state="pending">
@@ -1193,10 +1239,10 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
 
         <section id="autoOutputCard" class="auto-output-panel" aria-labelledby="autoOutputHeading" hidden>
           <hr class="divider">
-          <h3 id="autoOutputHeading">Finished Documentary Video, Thumbnail &amp; YouTube Pack</h3>
-          <video id="autoPreviewVideo" controls class="auto-preview-media" aria-label="Rendered documentary video preview"></video>
-          <label for="autoPreviewAudio">Mastered stereo mix (Voice + Auto-Ducked Music + SFX)</label>
-          <audio id="autoPreviewAudio" controls aria-label="Mastered documentary audio mix preview"></audio>
+          <h3 id="autoOutputHeading">Finished Video, Thumbnail &amp; YouTube Pack</h3>
+          <video id="autoPreviewVideo" controls class="auto-preview-media" aria-label="Rendered video preview"></video>
+          <label for="autoPreviewAudio">Mastered stereo mix (Voice + Auto-Ducked Music + Openverse CC0 SFX)</label>
+          <audio id="autoPreviewAudio" controls aria-label="Mastered stereo audio mix preview"></audio>
 
           <div class="auto-thumb-box" id="autoThumbBox" hidden>
             <p class="hint"><strong>Auto-Generated YouTube Thumbnail (.PNG):</strong></p>
@@ -1204,11 +1250,11 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           </div>
 
           <div class="btn-group">
-            <button id="autoDlVideoBtn" type="button">Download Video (.MP4 / .WebM)</button>
-            <button id="autoDlThumbBtn" type="button" class="sec">Download Thumbnail (.PNG)</button>
-            <button id="autoDlAudioBtn" type="button" class="sec">Download Audio (.WAV)</button>
-            <button id="autoDlSrtBtn" type="button" class="sec">Download .SRT</button>
-            <button id="autoDlVttBtn" type="button" class="sec">Download .VTT</button>
+            <button id="autoDlVideoBtn" type="button" class="auto-dl-primary" aria-label="Download finished MP4 video with synced captions">Download Finished MP4 Video</button>
+            <button id="autoDlThumbBtn" type="button" class="sec" aria-label="Download YouTube PNG thumbnail">Download Thumbnail (.PNG)</button>
+            <button id="autoDlAudioBtn" type="button" class="sec" aria-label="Download mastered WAV audio track">Download Audio (.WAV)</button>
+            <button id="autoDlSrtBtn" type="button" class="sec" aria-label="Download SRT subtitle file">Download .SRT</button>
+            <button id="autoDlVttBtn" type="button" class="sec" aria-label="Download VTT subtitle file">Download .VTT</button>
           </div>
 
           <ul id="autoQualityChecklist" class="auto-quality-list" aria-label="YouTube readiness summary"></ul>
@@ -1220,7 +1266,7 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
           <label for="autoYtDesc">YouTube Description with Auto-Generated Chapter Timestamps &amp; Attribution Credits</label>
           <textarea id="autoYtDesc" rows="6" dir="auto"></textarea>
           <div class="btn-group">
-            <button id="autoCopyYtPackBtn" type="button" class="sec">Copy Title, Timestamps &amp; Credits</button>
+            <button id="autoCopyYtPackBtn" type="button" class="sec" aria-label="Copy YouTube title, timestamps, and attribution credits to clipboard">Copy Title, Timestamps &amp; Credits</button>
           </div>
         </section>
       </aside>
@@ -1228,17 +1274,17 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
 
     <details id="autoAdvancedScenesDetails" class="card auto-advanced-details" hidden>
       <summary class="auto-advanced-summary">
-        <span>Optional: Inspect or Customize Individual Scenes (<span id="autoSceneBadgeCount" class="auto-tabular">0</span> scenes)</span>
+        <span>Optional: Inspect, Listen &amp; Customize Individual Scenes (<span id="autoSceneBadgeCount" class="auto-tabular">0</span> scenes)</span>
       </summary>
       <section id="autoStoryboardCard" class="auto-advanced-inner" aria-labelledby="autoStoryboardHeading">
         <div class="sample-head">
           <div>
-            <h2 id="autoStoryboardHeading">Scene Storyboard, Dual B-Roll Visuals &amp; Highlight Badges</h2>
-            <p class="hint">Every scene pairs a primary photo with a mid-scene B-roll cutaway and highlight badge. Edit anything below and click Re-Render Edited Scenes.</p>
+            <h2 id="autoStoryboardHeading">Scene Storyboard, Openverse CC0 SFX &amp; Dual B-Roll Visuals</h2>
+            <p class="hint">Listen to any scene voice, inspect matched Openverse CC0 sound effects, swap stock B-roll photos, and click Re-Render Edited Scenes.</p>
           </div>
           <div class="btn-group compact-actions">
-            <button id="autoAddSceneBtn" type="button" class="sec">+ Add Scene</button>
-            <button id="autoBuildVideoBtn" type="button">Re-Render Edited Scenes to MP4</button>
+            <button id="autoAddSceneBtn" type="button" class="sec" aria-label="Add another scene to storyboard">+ Add Scene</button>
+            <button id="autoBuildVideoBtn" type="button" aria-label="Re-render edited scenes to MP4 video">Re-Render Edited Scenes to MP4</button>
           </div>
         </div>
         <div id="autoScenesList"></div>
@@ -1246,15 +1292,15 @@ const VIDEO_AUTOMATION_HTML = `<section id="videoAutomation" data-page-section="
     </details>
   </div>
 
-  <h2>Accessible, zero-copyright YouTube documentary automation</h2>
+  <h2>Accessible, zero-copyright YouTube automation in your browser</h2>
   <div class="audience-two-col">
     <div class="audience-item">
-      <h3>2.5D Ken Burns &amp; Dual B-Roll Pacing</h3>
-      <p>Every scene keeps viewers engaged with slow zoom/pan motion, mid-scene visual cutaways, animated chapter lower-thirds, and key-stat callout badges rendered offline in your browser.</p>
+      <h3>2.5D Three.js Cartoon Worlds &amp; Dual B-Roll</h3>
+      <p>Ink-outlined animated characters inside 3D painted worlds with lens blur and gliding cameras—or multi-cut Wikimedia, NASA, and Openverse CC0 B-roll rendered privately in your browser.</p>
     </div>
     <div class="audience-item">
       <h3>Safe for YouTube Monetization</h3>
-      <p>Original educational scripts combined with Wikimedia Commons, NASA, Openverse CC0 visuals, Content-ID-free procedural soundtracks, and auto-compiled attribution credits.</p>
+      <p>Original educational scripts in Roman Urdu, Urdu, or English paired with strict CC0 Openverse SFX, Content-ID-free soundtracks, and auto-compiled attribution credits.</p>
     </div>
   </div>
 </section>`;
@@ -1883,10 +1929,10 @@ export const ROUTES = [
   },
   {
     pageId: 'videoAutomation',
-    path: '/automation',
-    title: 'Video Automation Studio: Documentary MP4 Maker | Voice Studio',
+    path: '/automation-studio',
+    title: 'Video Automation Studio: Animated & Documentary MP4 | Voice Studio',
     description:
-      'Turn any topic or script into a copyright-free documentary MP4 with 39 speaking styles, dual B-roll stock photos, SFX, auto-ducked music, and RTL Urdu captions—built accessible for blind YouTube creators.',
+      'Turn any topic or script into a copyright-free 720x1280 MP4 in your browser with Three.js 2.5D animated worlds, Pyodide pacing, ffmpeg.wasm, Openverse CC0 SFX, 39 speaking styles, and accessible NVDA/TalkBack controls.',
     breadcrumbLabel: 'Video Automation',
     robots: 'index, follow, max-snippet:-1, max-image-preview:large',
     html: VIDEO_AUTOMATION_HTML,
@@ -2032,6 +2078,8 @@ export const ROUTES = [
 
 export const ROUTE_BY_PATH = new Map(ROUTES.map((r) => [r.path, r]));
 export const ROUTE_BY_PAGE_ID = new Map(ROUTES.map((r) => [r.pageId, r]));
+const _autoRouteAlias = ROUTE_BY_PAGE_ID.get('videoAutomation');
+if (_autoRouteAlias) ROUTE_BY_PATH.set('/automation', _autoRouteAlias);
 
 export function normalizePathname(rawPathname) {
   if (!rawPathname || rawPathname === '/') return '/';

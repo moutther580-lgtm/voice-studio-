@@ -1,5 +1,6 @@
 import type { SubtitleSegment } from './types';
 import type { VideoAspect } from './video-export';
+import { createThreeWorldSession, type ThreeWorldSession } from './three-world-engine';
 
 export type SceneTransition = 'crossfade' | 'slide-left' | 'slide-right' | 'zoom-reveal' | 'dip-black' | 'cut';
 export type SceneMotion = 'zoom-in' | 'zoom-out' | 'pan-left' | 'pan-right';
@@ -9,6 +10,13 @@ export type CartoonMood = 'curious' | 'excited' | 'surprised' | 'determined' | '
 export type CartoonSpeakerRole = 'host' | 'companion';
 export type CameraShot = 'wide' | 'medium' | 'close-up' | 'two-shot';
 export type CartoonSetting =
+  | 'ghar-ka-aangan'
+  | 'gali-mohalla'
+  | 'bazaar'
+  | 'chai-dhaba'
+  | 'bistar-kamra'
+  | 'highway-kkh'
+  | 'field-dehaat'
   | 'sky'
   | 'city'
   | 'forest'
@@ -17,7 +25,26 @@ export type CartoonSetting =
   | 'library'
   | 'neon-lab'
   | 'ancient-street';
-export type CartoonProp = 'lightbulb' | 'rocket' | 'coin' | 'book' | 'mic' | 'trophy' | 'clock' | 'shield' | 'chart';
+
+export type CartoonProp =
+  | 'lota'
+  | 'chai-cup'
+  | 'laathi'
+  | 'rassi'
+  | 'charpai'
+  | 'truck-art'
+  | 'cricket-bat'
+  | 'biryani-plate'
+  | 'grass-tuft'
+  | 'lightbulb'
+  | 'rocket'
+  | 'coin'
+  | 'book'
+  | 'mic'
+  | 'trophy'
+  | 'clock'
+  | 'shield'
+  | 'chart';
 
 export interface AutoRenderScene {
   id: string;
@@ -31,12 +58,15 @@ export interface AutoRenderScene {
   transition: SceneTransition;
   motion: SceneMotion;
   sfxCue?: string;
+  sfxQuery?: string;
   imageSourceUrl?: string; // Proxied canvas-safe primary image URL
   videoSourceUrl?: string; // Optional proxied stock MP4 video clip URL
   secondaryImageSourceUrl?: string; // Optional mid-scene B-roll cutaway URL
   visualAltHint?: string;
   characterMood?: CartoonMood | string;
   companionMood?: CartoonMood | string;
+  characterType?: string;
+  companionType?: string;
   speakerRole?: CartoonSpeakerRole | string;
   cameraShot?: CameraShot | string;
   settingTheme?: CartoonSetting | string;
@@ -54,6 +84,8 @@ export interface AutoRenderOptions {
   showLowerThirds: boolean;
   showIntroTitle?: boolean;
   showOutroCard?: boolean;
+  useThreeWorld?: boolean;
+  attributionLines?: string[];
   signal?: AbortSignal;
   onProgress?: (pct: number, stageLabel: string) => void;
 }
@@ -1079,10 +1111,15 @@ export async function renderAutomatedDocumentaryVideo(
     );
     const secUrl = opts.scenes[i].secondaryImageSourceUrl;
     loadedSecondaryImages.push(
-      !isCartoonMode && secUrl && secUrl !== opts.scenes[i].imageSourceUrl
+      secUrl && secUrl !== opts.scenes[i].imageSourceUrl
         ? await loadImageBitmapSafe(secUrl)
         : null
     );
+  }
+
+  let threeSession: ThreeWorldSession | null = null;
+  if (isCartoonMode && opts.useThreeWorld !== false) {
+    threeSession = createThreeWorldSession(width, height, opts.visualMode || 'cartoon-dialogue');
   }
 
   const canvas = document.createElement('canvas');
@@ -1127,24 +1164,66 @@ export async function renderAutomatedDocumentaryVideo(
     ) => {
       const primaryVideo = loadedVideos[targetIdx];
       const primaryImg = loadedImages[targetIdx];
+      const secondaryImg = loadedSecondaryImages[targetIdx];
       if (isCartoonMode) {
-        drawCartoonStoryScene(
-          ctx,
-          targetScene,
-          targetIdx,
-          primaryImg,
-          width,
-          height,
-          clamped,
-          targetProg,
-          speechLevel,
-          isDialogueMode
-        );
+        if (threeSession) {
+          threeSession.renderFrame(
+            clamped,
+            targetScene,
+            targetProg,
+            speechLevel,
+            isDialogueMode,
+            ctx,
+            width,
+            height
+          );
+        } else {
+          drawCartoonStoryScene(
+            ctx,
+            targetScene,
+            targetIdx,
+            primaryImg,
+            width,
+            height,
+            clamped,
+            targetProg,
+            speechLevel,
+            isDialogueMode
+          );
+        }
+        // Subtle framed stock cutaway card in the second half of scene when matched stock image exists
+        const cutawayAsset = secondaryImg || primaryImg;
+        if (cutawayAsset && targetDur > 3.6 && targetElapsed >= targetDur * 0.5 && targetElapsed <= targetDur * 0.88) {
+          const cutW = Math.round(width * (width < height ? 0.42 : 0.3));
+          const cutH = Math.round(cutW * 0.62);
+          const cutX = width - padX - cutW;
+          const cutY = width < height ? 168 : 96;
+          const enterCut = Math.min(1, (targetElapsed - targetDur * 0.5) / 0.28);
+          const exitCut = Math.min(1, (targetDur * 0.88 - targetElapsed) / 0.24);
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(0.95, enterCut * exitCut));
+          ctx.fillStyle = '#0f172a';
+          ctx.strokeStyle = '#111827';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.roundRect(cutX, cutY, cutW, cutH, 12);
+          ctx.fill();
+          ctx.clip();
+          drawKenBurnsMedia(ctx, cutawayAsset, cutW, cutH, 'zoom-in', targetProg, 1.0);
+          ctx.restore();
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(0.95, enterCut * exitCut));
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.roundRect(cutX, cutY, cutW, cutH, 12);
+          ctx.stroke();
+          ctx.restore();
+        }
         return;
       }
       const primaryMedia: HTMLImageElement | HTMLVideoElement | null =
         primaryVideo && primaryVideo.readyState >= 2 ? primaryVideo : primaryImg;
-      const secondaryImg = loadedSecondaryImages[targetIdx];
       const cutAt = targetDur * 0.48;
       if (!secondaryImg || targetDur < 3.5 || targetElapsed < cutAt) {
         drawSceneVisualLayer(ctx, targetScene, targetIdx, primaryMedia, width, height, targetProg, extraScale);
@@ -1458,8 +1537,11 @@ export async function renderAutomatedDocumentaryVideo(
         ctx.fillStyle = 'rgba(7, 11, 20, 0.86)';
         ctx.fillRect(0, 0, width, height);
 
+        const credLines = (opts.attributionLines || []).slice(0, 3);
         const cardW = Math.min(maxCaptionWidth, width - padX * 2);
-        const cardH = opts.aspect === '9:16' ? 240 : 210;
+        const cardH = credLines.length
+          ? (opts.aspect === '9:16' ? 300 : 265)
+          : (opts.aspect === '9:16' ? 240 : 210);
         const cardX = (width - cardW) / 2;
         const cardY = (height - cardH) / 2;
 
@@ -1476,18 +1558,27 @@ export async function renderAutomatedDocumentaryVideo(
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#34d399';
         ctx.font = `700 ${opts.aspect === '9:16' ? 24 : 22}px system-ui, -apple-system, sans-serif`;
-        ctx.fillText('Thanks for Watching · Subscribe for More', width / 2, cardY + 56, cardW - 44);
+        ctx.fillText('Thanks for Watching · Subscribe for More', width / 2, cardY + 52, cardW - 44);
 
         const isTitleRtl = /[\u0600-\u06FF\u0750-\u077F]/.test(cleanTitle);
         ctx.direction = isTitleRtl ? 'rtl' : 'ltr';
         ctx.fillStyle = '#ffffff';
         ctx.font = `700 ${opts.aspect === '9:16' ? 30 : 32}px system-ui, -apple-system, 'Noto Nastaliq Urdu', sans-serif`;
-        ctx.fillText(cleanTitle, width / 2, cardY + 122, cardW - 48);
+        ctx.fillText(cleanTitle, width / 2, cardY + 114, cardW - 48);
 
         ctx.direction = 'ltr';
         ctx.fillStyle = '#cbd5e1';
-        ctx.font = '500 17px system-ui, -apple-system, sans-serif';
-        ctx.fillText('Produced with copyright-free visuals & original narration', width / 2, cardY + cardH - 36, cardW - 44);
+        ctx.font = '500 16px system-ui, -apple-system, sans-serif';
+        if (credLines.length) {
+          ctx.fillText('Credits (CC0 / Public Domain & Original Narration):', width / 2, cardY + 162, cardW - 44);
+          ctx.font = '400 14px system-ui, -apple-system, sans-serif';
+          ctx.fillStyle = '#94a3b8';
+          credLines.forEach((line, cIdx) => {
+            ctx.fillText(line.slice(0, 72), width / 2, cardY + 188 + cIdx * 22, cardW - 44);
+          });
+        } else {
+          ctx.fillText('Produced with copyright-free visuals & original narration', width / 2, cardY + cardH - 36, cardW - 44);
+        }
         ctx.restore();
       }
     }
@@ -1770,6 +1861,7 @@ export async function renderAutomatedDocumentaryVideo(
 
     return { blob, ext: picked.ext, engine: 'mediarecorder' };
   } finally {
+    threeSession?.dispose();
     for (const img of loadedImages) {
       if (img?.src.startsWith('blob:')) URL.revokeObjectURL(img.src);
     }
